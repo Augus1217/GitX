@@ -25,13 +25,12 @@ struct RepoRefDrawerView: View {
                     count: model.displayedLocalBranches.count,
                     tint: Color(hex: 0x10B981),
                     isExpanded: $localExpanded,
+                    showGrouping: true,
                     addHelp: lang.t("新建分支", "New Branch")
                 ) {
                     model.openCreateBranchSheet()
                 } content: {
-                    ForEach(model.displayedLocalBranches) { branch in
-                        branchRow(branch)
-                    }
+                    BranchTreeRows(model: model, rows: model.branchRows(model.displayedLocalBranches), leaf: branchRow)
                 }
 
                 // Worktrees
@@ -93,9 +92,7 @@ struct RepoRefDrawerView: View {
                         tint: Color(hex: 0x3B82F6),
                         isExpanded: $remoteExpanded
                     ) {
-                        ForEach(model.remoteBranches) { branch in
-                            branchRow(branch)
-                        }
+                        BranchTreeRows(model: model, rows: model.branchRows(model.remoteBranches), leaf: branchRow)
                     }
                 }
 
@@ -147,6 +144,7 @@ struct RepoRefDrawerView: View {
         count: Int,
         tint: Color,
         isExpanded: Binding<Bool>,
+        showGrouping: Bool = false,
         addHelp: String? = nil,
         onAdd: (() -> Void)? = nil,
         @ViewBuilder content: () -> Content
@@ -178,6 +176,7 @@ struct RepoRefDrawerView: View {
                 }
                 .buttonStyle(.plain)
 
+                if showGrouping { BranchGroupingButton(model: model) }
                 if let onAdd {
                     GlassCircleIconButton(
                         symbol: "plus",
@@ -199,7 +198,7 @@ struct RepoRefDrawerView: View {
         }
     }
 
-    private func branchRow(_ branch: GitBranch) -> some View {
+    private func branchRow(_ branch: GitBranch, title: String) -> some View {
         let occupied = (!branch.isRemote && !branch.isCurrent) ? model.worktreeByBranch[branch.name] : nil
 
         return DrawerHoverRow(isActive: branch.isCurrent) {
@@ -208,7 +207,7 @@ struct RepoRefDrawerView: View {
                     .font(.system(size: 10.5))
                     .foregroundStyle(branch.isCurrent ? Color(hex: 0x10B981) : (branch.isRemote ? Color(hex: 0x3B82F6) : Color.secondary))
                     .frame(width: 13)
-                Text(branch.name)
+                Text(title)
                     .font(.system(size: metrics.body(12), weight: branch.isCurrent ? .bold : .regular))
                     .foregroundStyle(branch.isCurrent ? Color.primary : Color.primary.opacity(0.84))
                     .lineLimit(1)

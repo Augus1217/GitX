@@ -785,7 +785,9 @@ private struct BranchQuickSearch: View {
 
     var body: some View {
         let trimmedQuery = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        let (locals, remotes) = GitBranch.search(model.branches, query: query)
+        let matches = GitBranch.search(model.branches, query: query)
+        let locals = model.branchRows(matches.local, searching: !trimmedQuery.isEmpty)
+        let remotes = model.branchRows(matches.remote, searching: !trimmedQuery.isEmpty)
         let allMatches = locals + remotes
         let count = allMatches.count
         let maxListHeight: CGFloat = 314
@@ -797,20 +799,27 @@ private struct BranchQuickSearch: View {
                     .textFieldStyle(.plain)
                     .focused($searching)
                     .onSubmit {
-                        if let target = GitBranch.submitTarget(in: allMatches, query: query, highlightedID: highlightedID) {
-                            dismissMenu()
-                            activate(target)
+                        if let target = BranchTreeRow.submitTarget(in: allMatches, query: query, highlightedID: highlightedID) {
+                            switch target.item {
+                            case .folder(let folder):
+                                model.branchFolderExpansion[folder.path] = !folder.expanded
+                            case .branch(let branch):
+                                dismissMenu()
+                                activate(branch)
+                            }
                         }
                     }
                     .onKeyPress(.downArrow) {
-                        highlightedID = GitBranch.stepHighlight(in: allMatches, currentID: highlightedID, delta: 1)
+                        highlightedID = BranchTreeRow.stepHighlight(in: allMatches, currentID: highlightedID, delta: 1)
                         return .handled
                     }
                     .onKeyPress(.upArrow) {
-                        highlightedID = GitBranch.stepHighlight(in: allMatches, currentID: highlightedID, delta: -1)
+                        highlightedID = BranchTreeRow.stepHighlight(in: allMatches, currentID: highlightedID, delta: -1)
                         return .handled
                     }
-                if !query.isEmpty {
+                if query.isEmpty {
+                    BranchGroupingButton(model: model)
+                } else {
                     Button {
                         query = ""
                         highlightedID = nil
@@ -845,6 +854,11 @@ private struct BranchQuickSearch: View {
             }
         }
         .onAppear { searching = true }
+        .onChange(of: model.groupBranchesByDirectory) { highlightedID = nil }
+        .onChange(of: model.branchFolderExpansion) {
+            if !allMatches.contains(where: { $0.id == highlightedID }) { highlightedID = nil }
+            searching = true
+        }
         .onChange(of: query) { _, newValue in
             let term = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
             let (nextLocals, nextRemotes) = GitBranch.search(model.branches, query: newValue)
@@ -853,7 +867,7 @@ private struct BranchQuickSearch: View {
         }
     }
 
-    private func scrollableList(lazy: Bool, locals: [GitBranch], remotes: [GitBranch], allMatches: [GitBranch], height: CGFloat) -> some View {
+    private func scrollableList(lazy: Bool, locals: [BranchTreeRow], remotes: [BranchTreeRow], allMatches: [BranchTreeRow], height: CGFloat) -> some View {
         ScrollViewReader { proxy in
             ScrollView {
                 if lazy {
@@ -877,7 +891,7 @@ private struct BranchQuickSearch: View {
     }
 
     @ViewBuilder
-    private func sections(locals: [GitBranch], remotes: [GitBranch]) -> some View {
+    private func sections(locals: [BranchTreeRow], remotes: [BranchTreeRow]) -> some View {
         section(lang.t("本地分支", "Local Branches"), branches: locals)
         section(lang.t("远程分支", "Remote Branches"), branches: remotes)
     }
@@ -893,17 +907,17 @@ private struct BranchQuickSearch: View {
     }
 
     @ViewBuilder
-    private func section(_ title: String, branches: [GitBranch]) -> some View {
+    private func section(_ title: String, branches: [BranchTreeRow]) -> some View {
         if !branches.isEmpty {
             let worktrees = model.worktreeByBranch
             GlassMenuSection(title) {
-                ForEach(branches) { branch in
+                BranchTreeRows(model: model, rows: branches, highlightedID: highlightedID) { branch, title in
                     let occupied = branch.isCurrent || branch.isRemote ? nil : worktrees[branch.name]
                     Button {
                         activate(branch)
                     } label: {
                         HStack {
-                            Text(branch.name)
+                            Text(title)
                             if occupied != nil {
                                 Image(systemName: "rectangle.stack")
                             }
@@ -912,7 +926,6 @@ private struct BranchQuickSearch: View {
                     .glassMenuSelected(branch.isCurrent)
                     .glassMenuHighlighted(branch.id == highlightedID)
                     .help(branch.name)
-                    .id(branch.id)
                 }
             }
         }

@@ -40,23 +40,6 @@ struct GitBranch: Identifiable, Hashable, Sendable {
         }
         return (local, remote)
     }
-
-    static func submitTarget(in matches: [GitBranch], query: String, highlightedID: String?) -> GitBranch? {
-        if let highlightedID, let highlighted = matches.first(where: { $0.id == highlightedID }) {
-            return highlighted
-        }
-        let term = query.trimmingCharacters(in: .whitespacesAndNewlines)
-        return term.isEmpty ? nil : matches.first
-    }
-
-    static func stepHighlight(in matches: [GitBranch], currentID: String?, delta: Int) -> String? {
-        guard !matches.isEmpty, delta != 0 else { return nil }
-        guard let currentID, let index = matches.firstIndex(where: { $0.id == currentID }) else {
-            return delta > 0 ? matches.first?.id : matches.last?.id
-        }
-        let next = min(max(index + delta, 0), matches.count - 1)
-        return matches[next].id
-    }
 }
 
 enum BranchCreationSource {
