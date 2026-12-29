@@ -388,3 +388,114 @@ struct BranchSearchTests {
         #expect(GitBranch.stepHighlight(in: matches, currentID: remote.id, delta: -1) == feat.id)
     }
 }
+
+extension GitTrackingBranchTests {
+    @MainActor @Test(arguments: [true, false])
+    func pullFromExplicitRemoteOnlyTracksWhenRequested(track: Bool) async throws {
+        try await withRepo { path in
+            let git = GitRunner.shared
+            for args in [["init", "--bare", "source.git"], ["remote", "add", "team/fork", "source.git"],
+                         ["switch", "-c", "source"], ["commit", "--allow-empty", "-m", "incoming"],
+                         ["push", "team/fork", "HEAD:refs/heads/feature/demo"], ["switch", "main"]] {
+                try await git.run(args: args, in: path)
+            }
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path).appendingPathComponent("config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            await model.pull(rebase: track)
+            let choice = try #require(model.pendingPull)
+            let source = try #require(model.remoteBranches.first)
+            await model.syncUntrackedBranch(choice: choice, remote: "team/fork",
+                action: .pull(source: source, rebase: choice.rebase, track: track))
+            #expect(model.pendingPull == nil)
+            #expect(model.errorMessage == nil)
+            let updated = model.localBranches
+            let local = try #require(updated.first { $0.isCurrent })
+            #expect(local.tipOID == source.tipOID)
+            #expect(local.upstreamRef == (track ? source.fullRef : nil))
+            await model.pull()
+            #expect(model.errorMessage == nil)
+            #expect((model.pendingPull == nil) == track)
+        }
+    }
+
+    @Test func failedPullAndStaleSelectionDoNotChangeTracking() async throws {
+        try await withRepo { path in
+            let git = GitRunner.shared
+            for args in [["remote", "add", "origin", "."], ["update-ref", "refs/remotes/origin/missing", "HEAD"]] {
+                try await git.run(args: args, in: path)
+            }
+            let pending = try await GitService.pullChoice(at: path, rebase: false)
+            let choice = try #require(pending)
+            let branches = try await GitService.branches(at: path)
+            let source = try #require(branches.first { $0.isRemote })
+            let action = BranchPull.Action.pull(source: source, rebase: false, track: true)
+            await #expect(throws: GitError.self) {
+                try await GitService.syncUntrackedBranch(at: path, choice: choice, remote: "origin", action: action)
+            }
+            let unchanged = try await GitService.pullChoice(at: path, rebase: false)
+            #expect(unchanged?.id == choice.id)
+            try await git.run(args: ["switch", "-c", "other"], in: path)
+            await #expect(throws: BranchActionError.self) {
+                try await GitService.syncUntrackedBranch(at: path, choice: choice, remote: "origin", action: action)
+            }
+        }
+    }
+
+    @MainActor @Test func untrackedPullPromptsBeforePublishingAndSupportsCancellation() async throws {
+        try await withRepo { path in
+            let git = GitRunner.shared
+            for args in [["init", "--bare", "fork.git"], ["remote", "add", "fork", "fork.git"],
+                         ["remote", "add", "origin", "."], ["update-ref", "refs/remotes/fork/main", "HEAD"]] {
+                try await git.run(args: args, in: path)
+            }
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path).appendingPathComponent("config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            await model.pull(rebase: true)
+            let choice = try #require(model.pendingPull)
+            #expect(choice.rebase)
+            #expect(choice.preferredRemote(branches: model.remoteBranches) == "fork")
+            for lang in AppLanguage.allCases {
+                let sheet = NSHostingView(rootView: BranchPullSheet(model: model, choice: choice).environment(\.appLanguage, lang))
+                #expect(sheet.fittingSize.width == 480)
+                #expect((180...600).contains(sheet.fittingSize.height))
+            }
+            model.pendingPull = nil
+            let cancelled = try await GitService.pullChoice(at: path, rebase: false)
+            #expect(cancelled?.id == choice.id)
+            try await git.run(args: ["update-ref", "-d", "refs/remotes/fork/main"], in: path)
+            try await GitService.syncUntrackedBranch(at: path, choice: choice, remote: "fork", action: .publish)
+            let refs = try await GitService.branches(at: path)
+            #expect(refs.first(where: \.isCurrent)?.upstreamRef == "refs/remotes/fork/main")
+            #expect(refs.first { $0.fullRef == "refs/remotes/fork/main" }?.tipOID == choice.local.tipOID)
+        }
+    }
+}
+
+extension GitTrackingBranchTests {
+    @Test func publishRejectsChangedRemoteAndDoesNotOverwriteExistingBranch() async throws {
+        try await withRepo { path in
+            let git = GitRunner.shared
+            await #expect(throws: BranchActionError.self) {
+                _ = try await GitService.pullChoice(at: path, rebase: false)
+            }
+            for args in [["init", "--bare", "destination.git"], ["remote", "add", "origin", "destination.git"],
+                         ["commit", "--allow-empty", "-m", "second"]] {
+                try await git.run(args: args, in: path)
+            }
+            let pending = try await GitService.pullChoice(at: path, rebase: false)
+            let choice = try #require(pending)
+            try await git.run(args: ["remote", "set-url", "origin", "."], in: path)
+            await #expect(throws: BranchActionError.self) {
+                try await GitService.syncUntrackedBranch(at: path, choice: choice, remote: "origin", action: .publish)
+            }
+            try await git.run(args: ["remote", "set-url", "origin", "destination.git"], in: path)
+            try await git.run(args: ["push", "origin", "HEAD~1:refs/heads/main"], in: path)
+            await #expect(throws: GitError.self) {
+                try await GitService.syncUntrackedBranch(at: path, choice: choice, remote: "origin", action: .publish)
+            }
+            let remote = try await git.run(args: ["--git-dir=destination.git", "rev-parse", "refs/heads/main"], in: path)
+            let before = try await git.run(args: ["rev-parse", "HEAD~1"], in: path)
+            #expect(remote.stdout == before.stdout)
+        }
+    }
+}

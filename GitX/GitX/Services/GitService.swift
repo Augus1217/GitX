@@ -1074,18 +1074,21 @@ enum GitService {
 
     // MARK: - Branches
 
-    static func branches(at path: String) async throws -> [GitBranch] {
+    static func branches(at path: String, localOnly: Bool = false) async throws -> [GitBranch] {
         let sep = "\u{1f}"
         let format = "%(refname:short)\(sep)%(refname)\(sep)%(HEAD)\(sep)%(upstream:short)\(sep)%(upstream:track)\(sep)%(objectname:short)\(sep)%(contents:subject)\(sep)%(committerdate:unix)\(sep)%(upstream)\(sep)%(symref)\(sep)%(objectname)"
         let result = try await GitRunner.shared.run(
-            args: ["for-each-ref", "--format=\(format)", "refs/heads", "refs/remotes"],
+            args: ["for-each-ref", "--format=\(format)", "refs/heads"] + (localOnly ? [] : ["refs/remotes"]),
             in: path,
             allowFailure: true
         )
         guard result.succeeded else { return [] }
 
-        let names = try await GitRunner.shared.run(args: ["remote"], in: path)
-        let remotes = names.stdout.split(separator: "\n").map(String.init).sorted { $0.count > $1.count }
+        var remotes: [String] = []
+        if !localOnly {
+            let names = try await GitRunner.shared.run(args: ["remote"], in: path)
+            remotes = names.stdout.split(separator: "\n").map(String.init).sorted { $0.count > $1.count }
+        }
         var list: [GitBranch] = []
         for line in result.stdout.split(separator: "\n") {
             let fields = line.split(separator: "\u{1f}", omittingEmptySubsequences: false).map(String.init)

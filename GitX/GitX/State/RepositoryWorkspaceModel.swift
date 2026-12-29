@@ -289,6 +289,7 @@ final class RepositoryWorkspaceModel {
     // Sheets
     var pendingFilteredCommit: FilteredCommitReview?
     var pendingStageTracked: StageTrackedReview?
+    var pendingPull: BranchPull?
     var pendingPush: BranchPush?
     var showCreateBranchSheet: Bool = false
     private(set) var branchCreationSource: BranchCreationSource = .current
@@ -2264,8 +2265,39 @@ final class RepositoryWorkspaceModel {
     // MARK: - Sync Actions
 
     func pull(rebase: Bool = false) async {
+        guard !isBusy, pendingPull == nil else { return }
+        do {
+            if let choice = try await GitService.pullChoice(at: repository.path, rebase: rebase) {
+                let branches = try await GitService.branches(at: repository.path)
+                guard !isBusy, pendingPull == nil else { return }
+                self.branches = branches
+                self.remotes = choice.remotes
+                errorMessage = nil
+                pendingPull = choice
+                return
+            }
+        } catch {
+            errorMessage = error.localizedDescription
+            return
+        }
+        guard !isBusy, pendingPull == nil else { return }
         await performAction(rebase ? "Pull (Rebase)" : L10n.t("拉取", "Pull")) {
             try await GitService.pull(at: self.repository.path, rebase: rebase)
+            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+            await self.loadBranchesAndMeta(force: true)
+        }
+    }
+
+    func syncUntrackedBranch(choice: BranchPull, remote: String, action: BranchPull.Action) async {
+        guard !isBusy, pendingPull?.id == choice.id else { return }
+        pendingPull = nil
+        let label: String
+        switch action {
+        case .publish: label = L10n.t("发布分支", "Publish branch")
+        case .pull: label = L10n.t("拉取", "Pull")
+        }
+        await performAction(label) {
+            try await GitService.syncUntrackedBranch(at: self.repository.path, choice: choice, remote: remote, action: action)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
             await self.loadBranchesAndMeta(force: true)
         }
