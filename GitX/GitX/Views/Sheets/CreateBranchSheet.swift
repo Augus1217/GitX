@@ -325,6 +325,8 @@ struct BranchSearchPicker<Item: Identifiable>: View {
     let entries: [Item]
     let text: (Item) -> String
     let detail: (Item) -> String
+    var isPlaceholder: Bool = false
+    var accentIndex: Int = 5
     let select: (Item) -> Void
     @Environment(\.appLanguage) private var lang
     @State private var open = false
@@ -336,12 +338,22 @@ struct BranchSearchPicker<Item: Identifiable>: View {
             query = ""
             open = true
         } label: {
-            HStack {
-                Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
-                Text(title).lineLimit(1).truncationMode(.middle)
+            HStack(spacing: 8) {
+                Image(systemName: "magnifyingglass")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(.secondary)
+                Text(title)
+                    .font(.system(size: 12.5, weight: isPlaceholder ? .regular : .medium))
+                    .foregroundStyle(isPlaceholder ? Color.secondary : Color.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
                 Spacer()
-                Image(systemName: "chevron.down").font(.caption)
-            }.glassInputField().contentShape(Rectangle())
+                Image(systemName: "chevron.down")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.secondary)
+            }
+            .glassInputField(minHeight: 34)
+            .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $open) {
@@ -353,29 +365,61 @@ struct BranchSearchPicker<Item: Identifiable>: View {
                     query.isEmpty || text($0).localizedCaseInsensitiveContains(query) || detail($0).localizedCaseInsensitiveContains(query)
                 }
                 if matches.isEmpty {
-                    Text(lang.t("没有匹配结果", "No matches")).foregroundStyle(.secondary).padding()
+                    Text(lang.t("没有匹配结果", "No matches"))
+                        .font(.system(size: 12))
+                        .foregroundStyle(.secondary)
+                        .padding()
                 } else {
                     ScrollView {
-                        LazyVStack(spacing: 4) {
+                        LazyVStack(spacing: 2) {
                             ForEach(matches) { item in
-                                Button {
+                                BranchSearchPickerRow(
+                                    title: text(item),
+                                    detail: detail(item),
+                                    accentIndex: accentIndex
+                                ) {
                                     select(item)
                                     open = false
-                                } label: {
-                                    VStack(alignment: .leading, spacing: 2) {
-                                        Text(text(item)).font(.callout.bold()).lineLimit(1).truncationMode(.middle)
-                                        Text(detail(item)).font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                                    }
-                                    .frame(maxWidth: .infinity, alignment: .leading)
-                                    .padding(6).contentShape(Rectangle())
                                 }
-                                .buttonStyle(.plain)
                             }
                         }
-                    }.frame(height: min(236, CGFloat(matches.count) * 50))
+                    }.frame(height: min(236, CGFloat(matches.count) * 48))
                 }
             }
             .frame(width: 354).padding(12).glassPopoverSurface().onAppear { searching = true }
         }
+    }
+}
+
+private struct BranchSearchPickerRow: View {
+    let title: String
+    let detail: String
+    let accentIndex: Int
+    let action: () -> Void
+    @State private var hovered = false
+
+    var body: some View {
+        Button(action: action) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.system(size: 12.5, weight: .semibold))
+                    .foregroundStyle(.primary)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                Text(detail)
+                    .font(.system(size: 11))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 10)
+            .padding(.vertical, 6)
+            .background {
+                GlassMenuHighlight(hovered: hovered, tint: GitXTheme.accentColor(for: accentIndex))
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { hovered = $0 }
     }
 }
