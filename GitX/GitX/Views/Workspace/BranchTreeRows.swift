@@ -77,15 +77,14 @@ struct BranchGroupingButton: View {
         let hint = model.groupBranchesByDirectory
             ? lang.t("平铺显示分支", "Show flat branch list")
             : lang.t("按目录分组", "Group branches by directory")
-        Button { model.groupBranchesByDirectory.toggle() } label: {
-            Image(systemName: model.groupBranchesByDirectory ? "folder.fill" : "list.bullet")
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(.secondary)
-                .frame(width: 22, height: 22)
-                .contentShape(Rectangle())
+        GlassCircleIconButton(
+            symbol: model.groupBranchesByDirectory ? "folder" : "list.bullet",
+            size: 22,
+            iconSize: 10.5,
+            help: hint
+        ) {
+            model.groupBranchesByDirectory.toggle()
         }
-        .buttonStyle(.plain)
-        .help(hint)
         .accessibilityLabel(hint)
     }
 }
