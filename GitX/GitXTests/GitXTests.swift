@@ -1151,6 +1151,24 @@ struct ChangeListTests {
         #expect(otherScope.filter { !$0.isDirectory }.count == 3)
     }
 
+    @Test func partiallyStagedRowsHaveDistinctIDsAcrossFlatAndTreeScopes() {
+        let partial = GitFileChange(
+            path: "docs/中文说明.txt",
+            oldPath: nil,
+            indexKind: .modified,
+            workTreeKind: .modified,
+            isStaged: true,
+            isUnstaged: true,
+            isUntracked: false,
+            isConflicted: false
+        )
+        #expect(partial.stagedRowID != partial.unstagedRowID)
+
+        let stagedRows = FlatFileTreeRow.flatten(changes: [partial], staged: true, scopeKey: "staged")
+        let unstagedRows = FlatFileTreeRow.flatten(changes: [partial], staged: false, scopeKey: "unstaged")
+        #expect(Set(stagedRows.map(\.id)).isDisjoint(with: Set(unstagedRows.map(\.id))))
+    }
+
     /// 验证首次按组提交的成功和失败路径都保留组外暂存内容。
     @Test(arguments: [false, true])
     func firstChangelistCommitPreservesUnselectedIndex(rejectCommit: Bool) async throws {
