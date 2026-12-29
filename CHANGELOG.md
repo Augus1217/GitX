@@ -7,27 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-29
+
 ### Added
 
 - **Rejected push recovery (macOS & Windows, #29)** — When a non-force push is rejected due to remote commits, offer Merge or Rebase recovery with an optional one-shot retry for that branch only. Conflicts and stale branch/remote changes stop the retry safely.
-
 - **Branch directory tree (macOS & Windows, #28)** — Group branches by directory in the branch drawer, branches tab, and branch switcher with a toggle to switch back to a flat list. Supports slash-containing remote names, flat search results, and auto-expanding ancestors when switching branches.
-
 - **Untracked branch pull source picker (macOS & Windows, #27)** — Pulling a branch without an upstream lets you pick a remote and branch, refresh refs, optionally set upstream after a successful pull, or publish the current branch safely with an empty lease.
-
 - **Repository tab bar toggle (macOS & Windows)** — Add a General setting to show or hide the top repository tab bar while preserving open tabs, pinned state, and session restoration.
-
 - **Text & Spacing (macOS & Windows)** — Switch between four presets or tune ten font and spacing settings with a live preview. The default preserves existing sizes. GitX remembers custom values across restarts and preset changes.
-
+- **Global navigation visibility toggles (macOS & Windows)** — Show or hide the sidebar Overview and Analytics entries independently in General settings with automatic fallback routing.
+- **Repository accent color settings (macOS & Windows)** — Choose between per-repository random accent colors or one unified fixed color from an 8-color palette across all views.
 - **Branch switcher search (macOS & Windows, #25)** — Click the top branch badge to search local and remote branches with case-insensitive filtering, arrow-key navigation, Enter to switch or track, and empty-repository messaging.
-
 - **Sidebar group rename validation (macOS & Windows)** — Rename sidebar groups in a dialog with case-insensitive duplicate detection, inline warnings, and result feedback without silently merging groups.
-
 - **Stage tracked files only (macOS & Windows)** — Add a "Stage Tracked Only" option beside "Stage All" (`git add -u`) that reviews tracked modifications and deletions while excluding untracked, conflicted, and protected changelist paths. Reuses the shared file scope review dialog and recomputes filtered-commit hidden warnings right after staging.
-
 - **Merged branch detection (macOS & Windows)** — Show Git reachability and verified GitHub PRs, distinguish later changes, and connect rewritten commits with optional dashed lines. Public lookups can be disabled independently of local checks.
-
 - **Filtered commit warning (macOS & Windows)** — The Changes and History composers show how many files in the commit are filtered out. Review their paths before committing, or disable the confirmation in General settings while keeping the warning.
+
+### Fixed
+
+- **Special-character filename staging (macOS & Windows, #30)** — Properly decode and quote diff header paths so files with spaces, quotes, brackets, or non-ASCII characters can be staged and unstaged by hunk or line.
+- **History staging list row IDs (macOS)** — Isolate staged and unstaged row IDs in flat and tree views so partially staged files no longer render blank rows.
+- **Windows consecutive checkbox staging (#26)** — Preserve partial staging states and prevent dropped files when batch staging or unstaging after rapid consecutive checkbox toggles.
+- **Windows workspace refresh & legacy Git worktrees (#24)** — Fix refresh races and flicker, preserve selected commits, files, diff lines, and manual refresh requests, and support older Git `worktree list` output.
+- **Merged branch status after fast-forward (macOS & Windows)** — Avoid mistakenly flagging fast-forwarded merged branches as having new commits.
 
 ## [0.2.2] - 2026-12-27
 

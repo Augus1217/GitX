@@ -64,10 +64,10 @@ pwsh -File ./GitX.Windows/build.ps1 -Package -Version 0.1.5
 
 ### ShipMate + GitHub Actions 联合发版流程
 
-1. 日常发版保持不变：在 ShipMate 中照常打包 macOS `.dmg`、确认版本号（如 `0.2.2`）、打 Tag 并发布 GitHub Release（`v0.2.2`）。
+1. 日常发版保持不变：在 ShipMate 中照常打包 macOS `.dmg`、确认版本号（如 `0.2.3`）、打 Tag 并发布 GitHub Release（`v0.2.3`）。
 2. Release 发布后，`.github/workflows/windows.yml` 会自动监听 `release: published`，按 Tag 注入版本号在 `windows-2025` runner 上完成 WinUI 3 编译、Swift 桥接测试、Swift 运行库收集和 Inno Setup 打包，随后通过独立权限隔离的 `attach-release` 任务调用 `gh release upload --clobber` 将 `GitX-vX.Y.Z-Windows-x64.exe` 与 `.sha256` 追加挂载到同一个 Release（不影响已上传的 macOS `.dmg`）。
 3. **请等待 Actions 自动挂载完成后再测试更新，避免手动重复上传覆盖 `.exe` 导致客户端缓存的 SHA-256 与最新资产不一致。**
-4. 如需对已有正式 Release 手动补传或重试，可在 GitHub Actions 中手动触发 `GitX Windows`（`workflow_dispatch`）并填写 `release_tag`（例如 `v0.2.2`）。
+4. 如需对已有正式 Release 手动补传或重试，可在 GitHub Actions 中手动触发 `GitX Windows`（`workflow_dispatch`）并填写 `release_tag`（例如 `v0.2.3`）。
 
 使用 Visual Studio 时打开 `GitX.Windows.slnx`，选择 x64 和 `GitX.Windows` 启动项目。构建时 MSBuild 会自动编译并复制 `GitXBridge.exe`。开发预览目录依赖已安装的 Swift 运行时和 Git for Windows，请勿仅复制 `GitX.exe`。
 

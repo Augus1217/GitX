@@ -332,6 +332,7 @@ GitX/
 
 | Version | Highlights |
 | :--- | :--- |
+| **[v0.2.3](CHANGELOG.md#023---2026-12-29)** | Both platforms add rejected push recovery (Merge/Rebase + optional retry), branch directory tree with flat toggle, untracked branch pull source picker, repository tab bar & global nav visibility toggles, repository accent color palette, Text & Spacing presets/fine-tuning, branch switcher search, sidebar group rename validation, stage tracked files only, merged branch detection with dashed links, and filtered commit warnings. Also fixes special-character filename hunk/line staging, macOS partial-staged history row IDs, Windows consecutive checkbox staging, refresh races/flicker, legacy Git worktree compatibility, and fast-forwarded merged branch status. |
 | **[v0.2.2](CHANGELOG.md#022---2026-12-27)** | Both platforms add [side-by-side diffs](docs/USER_GUIDE.md#diff-side-by-side), line staging, image comparison, Reflog recovery and interactive rebase. This release also improves HTTPS sign-in and changelist commits, remembers branch panel width per repository and lets you choose the AI commit language independently. |
 | **[v0.2.1](CHANGELOG.md#021---2026-12-25)** | Both platforms add [three History layouts](docs/USER_GUIDE.md#history-layout), per-repository layout persistence, jump-to-commit preserving filters, smart remote branch tracking & unified New Branch sheet, safe push destination confirmation, and `latest.json` update manifest. macOS aligns workspace cards and scrollbar/graph polish. Windows adds macOS-aligned frosted-glass shadows, soft rims & ambient canvas glow, titlebar drag/maximize fix, Markdown updater notes, DPAPI key encryption, memory/startup optimizations, commit ref badges & pagination, inline staging/Amend/Commit & Push, dual-pane inspectors & conflict resolver, session persistence & Simplified Chinese installer. |
 | **[v0.2.0](CHANGELOG.md#020---2026-12-24)** | Named AI profiles, dynamic `/models` picker with error redaction, auto-detected editors/terminals, clear commit draft & unified glass menus (macOS & Windows) |
@@ -344,7 +345,7 @@ GitX/
 | **[v0.1.0](CHANGELOG.md#010---2026-12-22)** | Initial release: frosted-glass native architecture, multi-tab/multi-window, commit graph, virtualized diff, heatmap analytics & AI commit assistant |
 
 - [Windows Client Guide (GitX.Windows/README.md)](GitX.Windows/README.md) — features, build steps, and unified release workflow for Windows x64 (WinUI 3 + Swift bridge).
-- [User Guide (Chinese, `docs/USER_GUIDE.md`)](docs/USER_GUIDE.md) — complete visual handbook covering every feature, version introduced (`v0.1.0`–`v0.2.2`), and keyboard shortcuts.
+- [User Guide (Chinese, `docs/USER_GUIDE.md`)](docs/USER_GUIDE.md) — complete visual handbook covering every feature, version introduced (`v0.1.0`–`v0.2.3`), and keyboard shortcuts.
 - [Changelog](CHANGELOG.md) — full version history and release notes.
 - [Contributing Guide](CONTRIBUTING.md) — build setup, coding guidelines, and pull request checklist.
 
