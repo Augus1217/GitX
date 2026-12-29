@@ -1,7 +1,30 @@
+using System.Diagnostics;
+using System.Text;
 using GitX.Client;
 
 internal static class BranchChecks
 {
+    private static async Task<string> ReadGit(string directory, params string[] arguments)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = directory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var arg in arguments) start.ArgumentList.Add(arg);
+        using var process = Process.Start(start)!;
+        var stdout = await process.StandardOutput.ReadToEndAsync();
+        var stderr = await process.StandardError.ReadToEndAsync();
+        await process.WaitForExitAsync();
+        if (process.ExitCode != 0)
+            throw new Exception($"{string.Join(" ", arguments)}: {stderr.Trim()}");
+        return stdout;
+    }
+
     private static async Task<bool> Rejects<T>(Func<Task> action) where T : Exception
     {
         try { await action(); return false; }
@@ -111,5 +134,193 @@ internal static class BranchChecks
         await repo.Action("switch", "alias");
         await RunGit("--git-dir=server.git", "update-ref", "-d", "refs/heads/feat/demo");
         check(await Rejects<IOException>(() => repo.FetchBranches("team/fork", default, source)), "deleted remote source fails explicit fetch");
+
+        await RunBranchPullChecks(root, git, check);
+        await RunRejectedPushChecks(root, git, check);
+    }
+
+    private static async Task<Repository> MakeTempRepo(string root, string label, Func<string[], Task> git)
+    {
+        string path = Directory.CreateDirectory(Path.Combine(root, ".git", label)).FullName;
+        async Task RunGit(params string[] args) => await git(["-C", path, .. args]);
+        await RunGit("init", "-q", "-b", "main");
+        await RunGit("config", "user.name", "GitX Tester");
+        await RunGit("config", "user.email", "gitx@example.invalid");
+        await RunGit("config", "commit.gpgsign", "false");
+        await RunGit("config", "core.autocrlf", "false");
+        await RunGit("config", "core.hooksPath", ".git/empty-hooks");
+        await RunGit("commit", "-qm", "base", "--allow-empty");
+        return await Repository.Open(path, default);
+    }
+
+    private static async Task RunBranchPullChecks(string root, Func<string[], Task> git, Action<bool, string> check)
+    {
+        // Case 1: no remotes configured
+        var noRemoteRepo = await MakeTempRepo(root, "pull-no-remote", git);
+        check(await Rejects<InvalidOperationException>(() => noRemoteRepo.PreparePull(false)),
+            "PreparePull fails when no remotes are configured");
+
+        // Case 2: pull from explicit remote with track=true and track=false
+        foreach (bool track in new[] { true, false })
+        {
+            var repo = await MakeTempRepo(root, track ? "pull-track-on" : "pull-track-off", git);
+            Task RunGit(params string[] args) => git(["-C", repo.Root, .. args]);
+            await RunGit("init", "--bare", "-q", "source.git");
+            await RunGit("remote", "add", "team/fork", "source.git");
+            await RunGit("switch", "-q", "-c", "source");
+            await RunGit("commit", "-qm", "incoming", "--allow-empty");
+            await RunGit("push", "-q", "source.git", "HEAD:refs/heads/feature/demo");
+            await RunGit("switch", "-q", "main");
+            await repo.FetchBranches("team/fork", default);
+
+            var choice = await repo.PreparePull(rebase: track);
+            check(choice != null && choice.Rebase == track, $"PreparePull prompts untracked branch (track={track})");
+            var source = (await repo.Branches(default)).Tracking.Single(b => b.Remote == "team/fork" && b.Name == "feature/demo");
+            await repo.SyncUntrackedBranch(choice!, "team/fork", BranchPullAction.ForPull(source, choice!.Rebase, track));
+
+            var local = (await repo.Branches(default)).Local.Single(b => b.Current);
+            check(local.Hash == source.Hash && (local.Upstream == source.FullRef) == track,
+                $"SyncUntrackedBranch pulls and only tracks when requested (track={track})");
+            var nextChoice = await repo.PreparePull(false);
+            check((nextChoice == null) == track,
+                $"subsequent PreparePull matches tracking state (track={track})");
+        }
+
+        // Case 3: failed pull & branch switch do not alter tracking
+        var staleRepo = await MakeTempRepo(root, "pull-stale", git);
+        Task StaleGit(params string[] args) => git(["-C", staleRepo.Root, .. args]);
+        await StaleGit("remote", "add", "origin", ".");
+        await StaleGit("update-ref", "refs/remotes/origin/missing", "HEAD");
+        var staleChoice = (await staleRepo.PreparePull(false))!;
+        var missingSource = (await staleRepo.Branches(default)).Tracking.Single(b => b.Name == "missing");
+        check(await Rejects<IOException>(() => staleRepo.SyncUntrackedBranch(
+                staleChoice, "origin", BranchPullAction.ForPull(missingSource, false, true))),
+            "failed pull does not set upstream");
+        check((await staleRepo.PreparePull(false))?.Id == staleChoice.Id,
+            "failed pull leaves untracked branch unchanged");
+        await StaleGit("switch", "-q", "-c", "other");
+        check(await Rejects<InvalidOperationException>(() => staleRepo.SyncUntrackedBranch(
+                staleChoice, "origin", BranchPullAction.ForPull(missingSource, false, true))),
+            "SyncUntrackedBranch rejects stale branch switch");
+
+        // Case 4: PreferredRemote, changed remote URL rejection, and empty-lease publish safety
+        var pubRepo = await MakeTempRepo(root, "pull-publish", git);
+        Task PubGit(params string[] args) => git(["-C", pubRepo.Root, .. args]);
+        await PubGit("init", "--bare", "-q", "destination.git");
+        await PubGit("remote", "add", "fork", "destination.git");
+        await PubGit("remote", "add", "origin", ".");
+        await PubGit("update-ref", "refs/remotes/fork/main", "HEAD");
+        await PubGit("commit", "-qm", "second", "--allow-empty");
+        var pubChoice = (await pubRepo.PreparePull(false))!;
+        var tracking = (await pubRepo.Branches(default)).Tracking;
+        check(pubChoice.PreferredRemote(tracking) == "fork",
+            "PreferredRemote prefers remote with same-name tracking branch");
+
+        await PubGit("remote", "set-url", "fork", ".");
+        check(await Rejects<InvalidOperationException>(() => pubRepo.SyncUntrackedBranch(
+                pubChoice, "fork", BranchPullAction.ForPublish())),
+            "publish rejects changed remote URL");
+
+        await PubGit("remote", "set-url", "fork", "destination.git");
+        await PubGit("push", "-q", "destination.git", "HEAD~1:refs/heads/main");
+        check(await Rejects<IOException>(() => pubRepo.SyncUntrackedBranch(
+                pubChoice, "fork", BranchPullAction.ForPublish())),
+            "empty-lease publish does not overwrite an existing remote branch");
+
+        await PubGit("update-ref", "-d", "refs/remotes/fork/main");
+        await PubGit("--git-dir=destination.git", "update-ref", "-d", "refs/heads/main");
+        await pubRepo.SyncUntrackedBranch(pubChoice, "fork", BranchPullAction.ForPublish());
+        var pubLocal = (await pubRepo.Branches(default)).Local.Single(b => b.Current);
+        check(pubLocal.Upstream == "refs/remotes/fork/main" && pubLocal.Hash == pubChoice.Local.Hash,
+            "empty-lease publish creates new remote branch and sets upstream");
+    }
+
+    private static async Task RunRejectedPushChecks(string root, Func<string[], Task> git, Action<bool, string> check)
+    {
+        async Task<Repository> SetupDiverged(string label, bool conflict = false)
+        {
+            var repo = await MakeTempRepo(root, label, git);
+            Task RunGit(params string[] args) => git(["-C", repo.Root, .. args]);
+            await RunGit("init", "--bare", "-q", "server.git");
+            await RunGit("remote", "add", "origin", "server.git");
+            await RunGit("push", "-q", "-u", "origin", "main");
+            await RunGit("clone", "-q", "-b", "main", "server.git", "peer");
+            foreach (var side in new[] { "peer", "local" })
+            {
+                var dir = side == "peer" ? Path.Combine(repo.Root, "peer") : repo.Root;
+                var file = conflict ? "same.txt" : side + ".txt";
+                await File.WriteAllTextAsync(Path.Combine(dir, file), side);
+                await git(["-C", dir, "add", file]);
+                await git(["-C", dir, "-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
+                    "-c", "commit.gpgsign=false", "commit", "-qm", side]);
+            }
+            await git(["-C", Path.Combine(repo.Root, "peer"), "push", "-q", "origin", "main"]);
+            return repo;
+        }
+
+        // All 4 combinations: (rebase: false/true) x (retry: false/true)
+        foreach (bool rebase in new[] { false, true })
+        foreach (bool retry in new[] { false, true })
+        {
+            var repo = await SetupDiverged($"rej-rb{rebase}-rt{retry}");
+            Task RunGit(params string[] args) => git(["-C", repo.Root, .. args]);
+            if (rebase) await RunGit("fetch", "-q", "origin");
+            var before = (await repo.BranchCommit("origin/main", default)).Hash;
+            var serverBefore = await ReadGit(repo.Root, "--git-dir=server.git", "rev-parse", "main");
+            RejectedPushInfo? rejection = null;
+            var plan = await repo.PreparePush(default);
+            try { await repo.Push(plan, PushDestination.Normal, false, false, "origin"); }
+            catch (RejectedPushException ex) { rejection = ex.Info; }
+            check(rejection != null && rejection.Destination == "origin/main",
+                $"diverged push throws RejectedPushException (rebase={rebase}, retry={retry})");
+
+            await repo.UpdateRejectedPush(rejection!, rebase, retry);
+            var serverAfter = await ReadGit(repo.Root, "--git-dir=server.git", "rev-parse", "main");
+            var localHead = (await repo.Status(default)).Head;
+            var parents = (await ReadGit(repo.Root, "log", "-1", "--format=%P")).Trim().Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            check(serverAfter.Trim() == (retry ? localHead : serverBefore.Trim())
+                  && parents.Length == (rebase ? 1 : 2)
+                  && File.Exists(Path.Combine(repo.Root, "peer.txt"))
+                  && File.Exists(Path.Combine(repo.Root, "local.txt")),
+                $"UpdateRejectedPush handles rebase={rebase}, retry={retry} cleanly (before={before[..7]})");
+        }
+
+        // Conflict stops push & stale branch switch rejected
+        var conflictRepo = await SetupDiverged("rej-conflict", conflict: true);
+        Task ConfGit(params string[] args) => git(["-C", conflictRepo.Root, .. args]);
+        var remoteBeforeConflict = (await ReadGit(conflictRepo.Root, "--git-dir=server.git", "rev-parse", "main")).Trim();
+        RejectedPushInfo? conflictRej = null;
+        try { await conflictRepo.Push(await conflictRepo.PreparePush(default), PushDestination.Normal, false, false, "origin"); }
+        catch (RejectedPushException ex) { conflictRej = ex.Info; }
+        check(conflictRej != null, "conflict repo throws RejectedPushException");
+        await ConfGit("switch", "-q", "-c", "other");
+        check(await Rejects<InvalidOperationException>(() => conflictRepo.UpdateRejectedPush(conflictRej!, false, true)),
+            "UpdateRejectedPush rejects stale branch switch");
+        await ConfGit("switch", "-q", "main");
+        check(await Rejects<IOException>(() => conflictRepo.UpdateRejectedPush(conflictRej!, false, true)),
+            "UpdateRejectedPush stops on conflict");
+        var remoteAfterConflict = (await ReadGit(conflictRepo.Root, "--git-dir=server.git", "rev-parse", "main")).Trim();
+        check((await conflictRepo.Status(default)).Changes.Any(c => c.Conflict)
+              && remoteAfterConflict == remoteBeforeConflict,
+            "conflicted rejected push leaves remote untouched and marks conflict");
+
+        // Mismatched upstream retains destination & rejects changed remote URL
+        var mismatchRepo = await SetupDiverged("rej-mismatch");
+        Task MisGit(params string[] args) => git(["-C", mismatchRepo.Root, .. args]);
+        await MisGit("branch", "-m", "feature/local");
+        var misPlan = await mismatchRepo.PreparePush(default);
+        RejectedPushInfo? misRej = null;
+        try { await mismatchRepo.Push(misPlan, PushDestination.Upstream, false, false); }
+        catch (RejectedPushException ex) { misRej = ex.Info; }
+        check(misRej != null && misRej.Destination == "origin/main" && misRej.Source.Local == "feature/local",
+            "mismatched upstream rejected push preserves target remote branch");
+        await MisGit("remote", "set-url", "origin", "peer");
+        check(await Rejects<InvalidOperationException>(() => mismatchRepo.UpdateRejectedPush(misRej!, false, true)),
+            "UpdateRejectedPush rejects changed remote URL");
+        await MisGit("remote", "set-url", "origin", "server.git");
+        await mismatchRepo.UpdateRejectedPush(misRej!, false, true);
+        var misRemoteHead = (await ReadGit(mismatchRepo.Root, "--git-dir=server.git", "rev-parse", "refs/heads/main")).Trim();
+        check(misRemoteHead == (await mismatchRepo.Status(default)).Head,
+            "mismatched upstream rejected push retries onto original target branch");
     }
 }

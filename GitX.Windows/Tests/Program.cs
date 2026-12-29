@@ -1255,6 +1255,67 @@ try
     await Git("branch", "-D", "feat-rb");
     await Git("branch", "-D", "base-rb");
 
+    // --- Special-character filename hunk & line staging via GitXBridge ---
+    {
+        async Task<string> ReadGitOut(params string[] arguments)
+        {
+            var start = new ProcessStartInfo("git")
+            {
+                WorkingDirectory = root,
+                UseShellExecute = false,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+                StandardOutputEncoding = System.Text.Encoding.UTF8,
+                StandardErrorEncoding = System.Text.Encoding.UTF8
+            };
+            foreach (var arg in arguments) start.ArgumentList.Add(arg);
+            using var process = Process.Start(start)!;
+            var stdout = await process.StandardOutput.ReadToEndAsync();
+            var stderr = await process.StandardError.ReadToEndAsync();
+            await process.WaitForExitAsync();
+            if (process.ExitCode != 0) throw new Exception($"{string.Join(" ", arguments)}: {stderr.Trim()}");
+            return stdout;
+        }
+
+        const string specialName = "-spec [1] 空格 'quote' 中文.txt";
+        var specialPath = Path.Combine(root, specialName);
+        const string specialBase = "before\nkeep\n";
+        const string specialEdited = "after\nkeep\nnew line\n";
+        await File.WriteAllTextAsync(specialPath, specialBase);
+        await Git("add", "--", specialName);
+        await Git("commit", "-q", "-m", "special filename base");
+        await File.WriteAllTextAsync(specialPath, specialEdited);
+
+        var spUnstaged = (await repo.Status(token)).Changes.Single(c => c.Path == specialName && !c.Staged);
+        var spPreview = await repo.Preview(spUnstaged, token);
+        Check(spPreview.Any(l => l.Kind == "file" && l.Text == specialName)
+            && spPreview.Any(l => l.Kind == "addition" && l.Text == "new line"),
+            "special-character filename diff parses cleanly through GitXBridge");
+
+        var spHunks = await repo.Hunks(spUnstaged);
+        Check(spHunks.Length == 1, "special-character filename exposes hunk");
+        await repo.ApplyHunk(spUnstaged, spHunks[0], discard: false);
+        var spIndexed = await ReadGitOut("show", $":{specialName}");
+        Check(spIndexed == specialEdited, "special-character filename stages whole hunk");
+
+        var spStaged = (await repo.Status(token)).Changes.Single(c => c.Path == specialName && c.Staged);
+        var spStagedHunk = (await repo.Hunks(spStaged)).Single();
+        await repo.ApplyHunk(spStaged, spStagedHunk, discard: false);
+        var spAfterUnstage = await ReadGitOut("show", $":{specialName}");
+        Check(spAfterUnstage == specialBase, "special-character filename unstages whole hunk");
+
+        var spAddKey = DiffTools.LineKey(spPreview.Single(l => l.Kind == "addition" && l.Text == "new line"));
+        await repo.ApplySelectedLinesAsync(spUnstaged, new HashSet<string> { spAddKey }, discard: false, token);
+        var spOnlyLine = await ReadGitOut("show", $":{specialName}");
+        Check(spOnlyLine == specialBase + "new line\n"
+            && await File.ReadAllTextAsync(specialPath) == specialEdited,
+            "special-character filename stages single selected line");
+
+        await Git("reset", "HEAD", "--", specialName);
+        await Git("rm", "-f", "--", specialName);
+        await Git("commit", "-q", "-m", "cleanup special filename");
+    }
+
     await MergeAndFilterTests.Run(root, bridge, Git, Check);
     RepoAccentTests.Run(root, Check);
     GlobalNavVisibilityTests.Run(root, Check);
