@@ -33,6 +33,16 @@ private struct BranchFolderButton: View {
     @Environment(\.appLanguage) private var lang
     @State private var hovered = false
 
+    private var displayPath: String {
+        if folder.path.hasPrefix("refs/heads/") {
+            return String(folder.path.dropFirst("refs/heads/".count))
+        }
+        if folder.path.hasPrefix("refs/remotes/") {
+            return String(folder.path.dropFirst("refs/remotes/".count))
+        }
+        return folder.path
+    }
+
     var body: some View {
         Button(action: action) {
             HStack(spacing: 6) {
@@ -41,7 +51,7 @@ private struct BranchFolderButton: View {
                     .foregroundStyle(.secondary)
                     .frame(width: 10)
                 Image(systemName: folder.expanded ? "folder.fill" : "folder")
-                    .foregroundStyle(folder.containsCurrent ? Color.green : Color.secondary)
+                    .foregroundStyle(folder.containsCurrent ? Color(hex: 0x10B981) : Color.secondary)
                 Text(title).fontWeight(.medium).lineLimit(1).truncationMode(.middle)
                 Text("\(folder.count)").font(.caption).foregroundStyle(.secondary)
                 Spacer(minLength: 0)
@@ -49,13 +59,13 @@ private struct BranchFolderButton: View {
             .font(.system(size: metrics.body(12)))
             .padding(.horizontal, 7)
             .padding(.vertical, metrics.row(6))
-            .background(GlassMenuHighlight(hovered: hovered, selected: highlighted))
+            .background(GlassMenuHighlight(hovered: hovered || highlighted))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .onHover { hovered = $0 }
         .accessibilityValue(folder.expanded ? lang.t("已展开", "Expanded") : lang.t("已折叠", "Collapsed"))
-        .help(folder.path)
+        .help(displayPath)
     }
 }
 
