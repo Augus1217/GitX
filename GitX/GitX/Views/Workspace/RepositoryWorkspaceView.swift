@@ -105,8 +105,13 @@ struct RepositoryWorkspaceView: View {
         .sheet(item: $model.pendingPull) { choice in
             BranchPullSheet(model: model, choice: choice)
         }
-        .sheet(item: $model.pendingPush) { choice in
-            BranchPushSheet(model: model, choice: choice)
+        .sheet(item: $model.pushPrompt) { prompt in
+            switch prompt {
+            case .destination(let choice):
+                BranchPushSheet(model: model, choice: choice)
+            case .rejected(let rejection):
+                RejectedPushSheet(model: model, rejection: rejection)
+            }
         }
         .sheet(isPresented: $model.showCreateBranchSheet) {
             CreateBranchSheet(model: model)

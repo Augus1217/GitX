@@ -291,10 +291,10 @@ extension GitTrackingBranchTests {
             let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path).appendingPathComponent("config")))
             let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
             await model.push(tags: true, forceWithLease: true)
-            let choice = try #require(model.pendingPush)
+            guard case .destination(let choice) = model.pushPrompt else { Issue.record("Expected push destination"); return }
             #expect(choice.tags && choice.forceWithLease)
             #expect(!before.stdout.contains(choice.tip))
-            model.pendingPush = nil
+            model.pushPrompt = nil
             let after = try await git.run(args: refs, in: path)
             #expect(before.stdout == after.stdout)
         }
@@ -545,6 +545,128 @@ extension GitTrackingBranchTests {
             let remote = try await git.run(args: ["--git-dir=destination.git", "rev-parse", "refs/heads/main"], in: path)
             let before = try await git.run(args: ["rev-parse", "HEAD~1"], in: path)
             #expect(remote.stdout == before.stdout)
+        }
+    }
+}
+
+extension GitTrackingBranchTests {
+    @Test func onlyOffersRecoveryForDivergentBranchRefs() {
+        let ref = "refs/heads/develop"
+        func parse(_ status: String, to: String = "refs/heads/team/dev") -> String? {
+            RejectedPush.rejectedBranch(in: "!\t\(ref):\(to)\t\(status)\n", from: ref)
+        }
+        #expect(parse("[rejected] (fetch first)") == "team/dev")
+        #expect(parse("[rejected] (non-fast-forward)") == "team/dev")
+        #expect(parse("[rejected] (stale info)") == nil)
+        #expect(parse("[remote rejected] (pre-receive hook declined)") == nil)
+        #expect(parse("[rejected] (fetch first)", to: "refs/tags/v1") == nil)
+        #expect(RejectedPush.rejectedBranch(in: "Authentication failed", from: ref) == nil)
+    }
+
+    private func diverge(_ path: String, conflict: Bool = false) async throws {
+        let git = GitRunner.shared
+        for args in [["init", "--bare", "server.git"], ["remote", "add", "origin", "server.git"],
+                     ["push", "-u", "origin", "main"], ["clone", "-b", "main", "server.git", "peer"]] {
+            try await git.run(args: args, in: path)
+        }
+        for side in ["peer", "local"] {
+            let directory = side == "peer" ? path + "/peer" : path
+            let file = conflict ? "same.txt" : side + ".txt"
+            try side.write(toFile: directory + "/" + file, atomically: true, encoding: .utf8)
+            try await git.run(args: ["add", file], in: directory)
+            try await git.run(args: ["-c", "user.name=Tester", "-c", "user.email=test@example.invalid",
+                                     "-c", "commit.gpgsign=false", "commit", "-m", side], in: directory)
+        }
+        try await git.run(args: ["push", "origin", "main"], in: path + "/peer")
+    }
+
+    @MainActor @Test(arguments: [true, false], [true, false])
+    func rejectedPushUpdatesAndOptionallyRetries(rebase: Bool, retry: Bool) async throws {
+        try await withRepo { path in
+            try await diverge(path)
+            let git = GitRunner.shared
+            if rebase { try await git.run(args: ["fetch", "origin"], in: path) }
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path + "/config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            let before = try await git.run(args: ["--git-dir=server.git", "rev-parse", "main"], in: path)
+            await model.push()
+            guard case .rejected(let rejection) = model.pushPrompt else {
+                Issue.record("Expected rejected push prompt: \(model.errorMessage ?? "")")
+                return
+            }
+            #expect(rejection.destination == "origin/main")
+            #expect(model.errorMessage == nil)
+            for language in AppLanguage.allCases {
+                let sheet = NSHostingView(rootView: RejectedPushSheet(model: model, rejection: rejection).environment(\.appLanguage, language))
+                #expect(sheet.fittingSize.width == 480)
+                #expect((150...500).contains(sheet.fittingSize.height))
+            }
+            await model.updateRejectedPush(rejection, rebase: rebase, retry: retry)
+            #expect(model.errorMessage == nil)
+            #expect(model.pushPrompt == nil)
+            let remote = try await git.run(args: ["--git-dir=server.git", "rev-parse", "main"], in: path)
+            let local = try await git.run(args: ["rev-parse", "HEAD"], in: path)
+            #expect(remote.stdout == (retry ? local.stdout : before.stdout))
+            let parents = try await git.run(args: ["log", "-1", "--format=%P"], in: path)
+            #expect(parents.stdout.split(separator: " ").count == (rebase ? 1 : 2))
+            #expect(FileManager.default.fileExists(atPath: path + "/peer.txt"))
+            #expect(FileManager.default.fileExists(atPath: path + "/local.txt"))
+        }
+    }
+
+    @MainActor @Test func rejectedPushStopsOnConflictAndRejectsStaleChoices() async throws {
+        try await withRepo { path in
+            try await diverge(path, conflict: true)
+            let git = GitRunner.shared
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path + "/config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            let before = try await git.run(args: ["--git-dir=server.git", "rev-parse", "main"], in: path)
+            await model.push()
+            guard case .rejected(let rejection) = model.pushPrompt else { Issue.record("Expected push rejection"); return }
+            model.pushPrompt = nil
+            await model.updateRejectedPush(rejection, rebase: false, retry: true)
+            #expect(!model.hasConflicts)
+            try await git.run(args: ["switch", "-c", "other"], in: path)
+            await #expect(throws: BranchActionError.self) {
+                try await GitService.updateRejectedPush(at: path, rejection: rejection, rebase: false, retry: true)
+            }
+            try await git.run(args: ["switch", "main"], in: path)
+            await model.push()
+            guard case .rejected(let next) = model.pushPrompt else { Issue.record("Expected retry prompt"); return }
+            await model.updateRejectedPush(next, rebase: false, retry: true)
+            #expect(model.hasConflicts)
+            #expect(model.selectedTab == .changes)
+            let after = try await git.run(args: ["--git-dir=server.git", "rev-parse", "main"], in: path)
+            #expect(before.stdout == after.stdout)
+        }
+    }
+}
+
+extension GitTrackingBranchTests {
+    @MainActor @Test func rejectedPushToDifferentlyNamedUpstreamRetainsDestination() async throws {
+        try await withRepo { path in
+            try await diverge(path)
+            let git = GitRunner.shared
+            try await git.run(args: ["branch", "-m", "feature/local"], in: path)
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path + "/config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            await model.push()
+            guard case .destination(let choice) = model.pushPrompt else { Issue.record("Expected target choice"); return }
+            let failure = await model.push(choice: choice, target: .upstream)
+            #expect(failure == nil)
+            guard case .rejected(let rejection) = model.pushPrompt else { Issue.record("Expected rejected push"); return }
+            #expect(rejection.destination == "origin/main")
+            #expect(rejection.source.local == "feature/local")
+            try await git.run(args: ["remote", "set-url", "origin", "peer"], in: path)
+            await #expect(throws: BranchActionError.self) {
+                try await GitService.updateRejectedPush(at: path, rejection: rejection, rebase: false, retry: true)
+            }
+            try await git.run(args: ["remote", "set-url", "origin", "server.git"], in: path)
+            await model.updateRejectedPush(rejection, rebase: false, retry: true)
+            #expect(model.errorMessage == nil)
+            let remote = try await git.run(args: ["--git-dir=server.git", "for-each-ref", "--format=%(refname) %(objectname)", "refs/heads"], in: path)
+            let head = try await git.run(args: ["rev-parse", "HEAD"], in: path)
+            #expect(remote.stdout == "refs/heads/main " + head.stdout)
         }
     }
 }

@@ -19,6 +19,13 @@ struct BranchPush: Identifiable, Equatable, Sendable {
 
 extension GitService {
     static func pushChoice(at path: String, tags: Bool = false, forceWithLease: Bool = false) async throws -> BranchPush? {
+        let source = try await pushSource(at: path, tags: tags, forceWithLease: forceWithLease)
+        guard !source.upstreamRemote.isEmpty, source.upstreamRemote != ".",
+              !source.upstreamBranch.isEmpty, source.upstreamBranch != source.local else { return nil }
+        return source
+    }
+
+    static func pushSource(at path: String, tags: Bool = false, forceWithLease: Bool = false) async throws -> BranchPush {
         let git = GitRunner.shared
         let head = try await git.run(args: ["symbolic-ref", "--quiet", "HEAD"], in: path, allowFailure: true)
         guard head.succeeded else {
@@ -32,10 +39,8 @@ extension GitService {
             throw BranchActionError("无法确认当前分支，请先创建提交。", "No branch tip available. Create a commit first.")
         }
         let local = String(ref.dropFirst("refs/heads/".count))
-        guard !fields[2].isEmpty, fields[2] != ".", fields[3].hasPrefix("refs/heads/"),
-              fields[3] != ref else { return nil }
         return BranchPush(local: local, tip: fields[1], upstreamRemote: fields[2],
-                          upstreamBranch: String(fields[3].dropFirst("refs/heads/".count)),
+                          upstreamBranch: fields[3].hasPrefix("refs/heads/") ? String(fields[3].dropFirst("refs/heads/".count)) : "",
                           pushRemote: fields[4].isEmpty ? fields[2] : fields[4],
                           tags: tags, forceWithLease: forceWithLease)
     }
@@ -55,6 +60,10 @@ extension GitService {
             args.append("--force-with-lease=\(destination)")
         }
         args += ["--", remote, "\(choice.tip):\(destination)"]
-        try await GitRunner.shared.run(args: args, in: path)
+        if target == .upstream && !choice.forceWithLease {
+            try await pushWithRecovery(at: path, args: args, source: choice, remote: remote, from: choice.tip)
+        } else {
+            try await GitRunner.shared.run(args: args, in: path)
+        }
     }
 }
