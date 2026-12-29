@@ -305,7 +305,18 @@ final class RepositoryWorkspaceModel {
     var pendingFilteredCommit: FilteredCommitReview?
     var pendingStageTracked: StageTrackedReview?
     var pendingPull: BranchPull?
-    var pendingPush: BranchPush?
+    enum PushPrompt: Identifiable {
+        case destination(BranchPush)
+        case rejected(RejectedPush)
+
+        var id: String {
+            switch self {
+            case .destination(let choice): return choice.id
+            case .rejected(let rejection): return rejection.id.uuidString
+            }
+        }
+    }
+    var pushPrompt: PushPrompt?
     var showCreateBranchSheet: Bool = false
     private(set) var branchCreationSource: BranchCreationSource = .current
     var showSaveStashSheet: Bool = false
@@ -1426,6 +1437,10 @@ final class RepositoryWorkspaceModel {
             appStore?.showToast(L10n.t("\(label)完成", "\(label) completed"))
         } catch {
             await refreshStatusAndChanges()
+            if let rejection = error as? RejectedPush {
+                pushPrompt = .rejected(rejection)
+                return
+            }
             if let onFailure {
                 onFailure(error)
                 return
@@ -1724,7 +1739,7 @@ final class RepositoryWorkspaceModel {
             if shouldPush {
                 busyMessage = L10n.t("正在推送...", "Pushing...")
                 if let choice = try await GitService.pushChoice(at: repository.path) {
-                    pendingPush = choice
+                    pushPrompt = .destination(choice)
                     appStore?.showToast(L10n.t("已提交，请选择推送目标", "Committed. Choose a push destination."))
                 } else {
                     try await GitService.push(at: repository.path)
@@ -1748,6 +1763,12 @@ final class RepositoryWorkspaceModel {
             Task { await appStore?.loadGlobalStats(force: true) }
         } catch {
             await refreshStatusAndChanges()
+            if let rejection = error as? RejectedPush {
+                pushPrompt = .rejected(rejection)
+                if historyLoadedOnce { await loadHistory(reset: true) }
+                await loadBranchesAndMeta(force: true)
+                return
+            }
             if usingChangeLists && !didCommit {
                 // Reconciliation auto-checks new active files. A retry must not widen the selection.
                 manuallyUncheckedPaths.formUnion(selectedCommitPaths.subtracting(checkedBeforeCommit))
@@ -2319,17 +2340,17 @@ final class RepositoryWorkspaceModel {
     }
 
     func push(tags: Bool = false, forceWithLease: Bool = false) async {
-        guard !isBusy, pendingPush == nil else { return }
+        guard !isBusy, pushPrompt == nil else { return }
         do {
             if let choice = try await GitService.pushChoice(at: repository.path, tags: tags, forceWithLease: forceWithLease) {
-                pendingPush = choice
+                pushPrompt = .destination(choice)
                 return
             }
         } catch {
             errorMessage = error.localizedDescription
             return
         }
-        guard !isBusy, pendingPush == nil else { return }
+        guard !isBusy, pushPrompt == nil else { return }
         await performAction(forceWithLease ? L10n.t("强推 (with-lease)", "Force push (with-lease)") : L10n.t("推送", "Push")) {
             try await GitService.push(at: self.repository.path, tags: tags, forceWithLease: forceWithLease)
             if self.historyLoadedOnce { await self.loadHistory(reset: true, preserveSelection: true) }
@@ -2341,6 +2362,18 @@ final class RepositoryWorkspaceModel {
         await performBranchAction(L10n.t("推送", "Push")) {
             try await GitService.push(at: self.repository.path, choice: choice, target: target)
         }
+    }
+
+    func updateRejectedPush(_ rejection: RejectedPush, rebase: Bool, retry: Bool) async {
+        guard !isBusy, case .rejected(let pending) = pushPrompt, pending.id == rejection.id else { return }
+        pushPrompt = nil
+        let label = retry ? L10n.t("更新并推送", "Update and push") : L10n.t("更新分支", "Update branch")
+        await performAction(label) {
+            try await GitService.updateRejectedPush(at: self.repository.path, rejection: rejection, rebase: rebase, retry: retry)
+        }
+        // Even a failed retry may have fetched or integrated new commits.
+        await loadBranchesAndMeta(force: true)
+        if historyLoadedOnce { await loadHistory(reset: true) }
     }
 
     func fetch(prune: Bool = true) async {

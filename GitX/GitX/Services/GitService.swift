@@ -920,17 +920,15 @@ enum GitService {
         var args = ["push"]
         if tags { args.append("--tags") }
         if forceWithLease { args.append("--force-with-lease") }
-        let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
-        if !result.succeeded {
-            if result.stderr.contains("has no upstream branch") || result.stderr.contains("--set-upstream") {
-                let branchResult = try await GitRunner.shared.run(args: ["rev-parse", "--abbrev-ref", "HEAD"], in: path)
-                let branch = branchResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
-                var retryArgs = ["push", "-u", "origin", branch]
-                if tags { retryArgs.append("--tags") }
-                try await GitRunner.shared.run(args: retryArgs, in: path)
-            } else {
-                throw GitError.commandFailed(args: args, exitCode: result.exitCode, stderr: result.stderr)
-            }
+        let source = try await pushSource(at: path, tags: tags, forceWithLease: forceWithLease)
+        let ref = "refs/heads/" + source.local
+        do {
+            try await pushWithRecovery(at: path, args: args, source: source, remote: source.pushRemote, from: ref)
+        } catch GitError.commandFailed(_, _, let message) where message.contains("has no upstream branch") || message.contains("--set-upstream") {
+            var retryArgs = ["push", "-u"]
+            if tags { retryArgs.append("--tags") }
+            retryArgs += ["--", "origin", ref]
+            try await pushWithRecovery(at: path, args: retryArgs, source: source, remote: "origin", from: ref, setUpstream: true)
         }
     }
 

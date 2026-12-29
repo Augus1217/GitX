@@ -44,7 +44,7 @@ struct BranchPushSheet: View {
                     Task {
                         failure = await model.push(choice: choice, target: target)
                         submitting = false
-                        if failure == nil { dismiss() }
+                        if failure == nil, case .destination = model.pushPrompt { dismiss() }
                     }
                 }
                 .buttonStyle(GlassPrimaryButtonStyle(accentIndex: model.effectiveAccentIndex, size: .regular))
