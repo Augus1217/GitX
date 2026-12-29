@@ -317,7 +317,13 @@ public sealed partial class MainWindow
 
     private async Task Pull(bool rebase)
     {
-        if (await Ask(rebase ? T("拉取并变基", "Pull with rebase") : T("拉取", "Pull"), Note(snapshot!.Branch + "\n" + repo!.Root)))
+        var choice = await repo!.PreparePull(rebase, lifetime.Token);
+        if (choice != null)
+        {
+            await ChoosePullSourceDialog(choice);
+            return;
+        }
+        if (await Ask(rebase ? T("拉取并变基", "Pull with rebase") : T("拉取", "Pull"), Note(snapshot!.Branch + "\n" + repo.Root)))
             await RunGit(() => repo.Pull(rebase));
     }
 
@@ -354,6 +360,13 @@ public sealed partial class MainWindow
             SheetSwitchRow(T("受保护的强制推送 (--force-with-lease)", "Force with Lease"), T("仅当远端未被他人更新时允许覆盖", "Allow force push only if remote has no new commits"), leaseToggle)));
         dialog.Content = body;
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-        await RunGit(() => repo.Push(plan, PushDestination.Normal, tagsToggle.IsOn, leaseToggle.IsOn, remotes[remoteCombo.SelectedIndex]));
+        try
+        {
+            await RunGit(() => repo.Push(plan, PushDestination.Normal, tagsToggle.IsOn, leaseToggle.IsOn, remotes[remoteCombo.SelectedIndex]));
+        }
+        catch (RejectedPushException ex)
+        {
+            await HandleRejectedPushDialog(repo, ex.Info);
+        }
     }
 }

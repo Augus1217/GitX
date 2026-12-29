@@ -7,6 +7,8 @@ internal static class WindowsParityTests
     {
         TestGroupRenameValidationAndPersistence(root, check);
         TestBranchSearchAndKeyboardNavigation(check);
+        TestBranchTreeGroupingAndNavigation(check);
+        TestRejectedPushPorcelainParser(check);
         TestInterfaceLayoutModelAndPersistence(root, check);
     }
 
@@ -127,6 +129,97 @@ internal static class WindowsParityTests
             "StepHighlight clamps at bottom boundary");
         check(BranchSearch.StepHighlight(matches, remoteFeat.FullRef, -1) == localFeat.FullRef,
             "StepHighlight advances up");
+    }
+
+    private static void TestBranchTreeGroupingAndNavigation(Action<bool, string> check)
+    {
+        static BranchRef Local(string name, bool current = false) =>
+            new($"refs/heads/{name}", name, null, "0123456789abcdef0123456789abcdef01234567", "subject", null, current);
+        static BranchRef Remote(string remote, string name) =>
+            new($"refs/remotes/{remote}/{name}", name, remote, "0123456789abcdef0123456789abcdef01234567", "subject", null, false);
+
+        var main = Local("main", current: true);
+        var acctLogin = Local("feature/account/login");
+        var acctLogout = Local("feature/account/logout");
+        var payLogin = Local("feature/payment/login");
+        var locals = new[] { main, acctLogin, acctLogout, payLogin };
+        var remoteSlash = Remote("team/fork", "feature/account/login");
+        var remotes = new[] { remoteSlash };
+
+        var expansion = new Dictionary<string, bool>(StringComparer.Ordinal);
+        var initial = BranchTree.BuildRows(locals, expansion, grouped: true);
+        check(initial.Select(r => r.Title).SequenceEqual(["main", "feature"])
+              && initial[1].IsFolder
+              && initial[1].Folder!.Count == 3
+              && !initial[1].Folder!.Expanded
+              && initial[1].DisplayPath == "feature/",
+            "BranchTree groups local directories, strips refs/heads prefix, and collapses non-current folders");
+
+        expansion[initial[1].Id] = true;
+        var nested = BranchTree.BuildRows(locals, expansion, grouped: true);
+        check(nested.Select(r => r.Title).SequenceEqual(["main", "feature", "account", "payment"]),
+            "BranchTree expands nested subdirectories on demand");
+
+        expansion[nested[2].Id] = true;
+        expansion[nested[3].Id] = true;
+        var expanded = BranchTree.BuildRows(locals, expansion, grouped: true);
+        var logins = expanded.Where(r => r.Title == "login").ToArray();
+        check(logins.Length == 2
+              && logins.Select(r => r.Id).Distinct().Count() == 2
+              && logins.All(r => r.Depth == 2),
+            "BranchTree keeps distinct full-ref IDs for duplicate leaf names across folders");
+
+        var remoteRows = BranchTree.BuildRows(remotes, expansion, grouped: true);
+        check(remoteRows.Length == 1
+              && remoteRows[0].Title == "team/fork"
+              && remoteRows[0].DisplayPath == "team/fork/",
+            "BranchTree treats slash-containing remote names as a single top-level folder");
+        expansion[remoteRows[0].Id] = true;
+        check(BranchTree.BuildRows(remotes, expansion, grouped: true).Select(r => r.Title).SequenceEqual(["team/fork", "feature"]),
+            "BranchTree expands slash-containing remote folders");
+
+        var flat = BranchTree.BuildRows(locals, expansion, grouped: false);
+        check(flat.Select(r => r.Title).SequenceEqual(locals.Select(b => b.Label))
+              && flat.All(r => !r.IsFolder && r.Depth == 0),
+            "BranchTree returns flat rows when grouping is disabled or searching");
+
+        // Navigation over mixed folder/branch rows
+        check(BranchTree.StepHighlight(initial, null, 1) == initial[0].Id
+              && BranchTree.StepHighlight(initial, initial[0].Id, 1) == initial[1].Id
+              && BranchTree.SubmitTarget(initial, "", initial[1].Id)?.IsFolder == true,
+            "BranchTree supports keyboard highlight and submit on folder rows");
+
+        // RevealCurrentBranch clears collapsed ancestor keys only
+        expansion[initial[1].Id] = false;
+        expansion["refs/heads/feature/payment/"] = false;
+        var previousCatalog = new BranchCatalog(["team/fork"], locals, remotes);
+        var switchedLocals = locals.Select(b => b with { Current = b.FullRef == payLogin.FullRef }).ToArray();
+        var nextCatalog = new BranchCatalog(["team/fork"], switchedLocals, remotes);
+        BranchTree.RevealCurrentBranch(expansion, previousCatalog, nextCatalog);
+        var revealed = BranchTree.BuildRows(switchedLocals, expansion, grouped: true);
+        check(revealed.Any(r => r.Id == payLogin.FullRef)
+              && expansion.ContainsKey(remoteRows[0].Id),
+            "RevealCurrentBranch expands ancestors of the new current branch without clearing unrelated folders");
+    }
+
+    private static void TestRejectedPushPorcelainParser(Action<bool, string> check)
+    {
+        const string fromRef = "refs/heads/develop";
+        string? Parse(string status, string to = "refs/heads/team/dev") =>
+            RejectedPush.ParseRejectedBranch($"!\t{fromRef}:{to}\t{status}\n", fromRef);
+
+        check(Parse("[rejected] (fetch first)") == "team/dev"
+              && Parse("[rejected] (non-fast-forward)") == "team/dev",
+            "RejectedPush parses single divergent branch rejections");
+        check(Parse("[rejected] (stale info)") == null
+              && Parse("[remote rejected] (pre-receive hook declined)") == null
+              && Parse("[rejected] (fetch first)", "refs/tags/v1") == null
+              && RejectedPush.ParseRejectedBranch("Authentication failed", fromRef) == null,
+            "RejectedPush ignores non-divergent, tag, hook, and auth failures");
+        check(RejectedPush.ParseRejectedBranch(
+                  $"!\t{fromRef}:refs/heads/a\t[rejected] (fetch first)\n!\t{fromRef}:refs/heads/b\t[rejected] (fetch first)\n",
+                  fromRef) == null,
+            "RejectedPush ignores multi-ref rejection output");
     }
 
     private static void TestInterfaceLayoutModelAndPersistence(string root, Action<bool, string> check)

@@ -106,8 +106,8 @@ public sealed partial class MainWindow : Window
                     if (!tabs.Contains(proj)) tabs.Add(proj);
                 }
             }
-            if (tabs.Count > 0) DrawTabs();
         }
+        ApplyRepoTabBarVisibility();
         var (startupMode, startupRoot) = State.ResolveStartupTarget(
             restoreSession,
             State.ActiveTab,
@@ -843,6 +843,7 @@ public sealed partial class MainWindow : Window
             statsRequest?.Cancel();
             RepoStatsHost.Children.Clear();
             branchSnapshot = null;
+            branchFolderExpansion.Clear();
             BranchDrawerHost.Children.Clear();
             BranchesHost.Children.Clear();
             SaveDraft();
@@ -1544,6 +1545,7 @@ public sealed partial class MainWindow : Window
             Message.Text = "";
             AmendCheck.IsChecked = false;
             string? pushNotice = null;
+            RejectedPushInfo? rejectedPush = null;
             if (pushAfter)
             {
                 var remotes = await repo.Names("remote", lifetime.Token);
@@ -1558,12 +1560,20 @@ public sealed partial class MainWindow : Window
                     {
                         var remote = remotes.Contains(plan.PushRemote) ? plan.PushRemote
                             : (remotes.Contains("origin") ? "origin" : remotes[0]);
-                        await repo.Push(plan, PushDestination.Normal, tags: false, lease: amend, remote);
+                        try
+                        {
+                            await repo.Push(plan, PushDestination.Normal, tags: false, lease: amend, remote);
+                        }
+                        catch (RejectedPushException ex)
+                        {
+                            rejectedPush = ex.Info;
+                        }
                     }
                 }
             }
             await Load(repo);
-            if (pushNotice != null) Notice.Text = pushNotice;
+            if (rejectedPush != null) await HandleRejectedPushDialog(repo, rejectedPush);
+            else if (pushNotice != null) Notice.Text = pushNotice;
         });
     }
 }

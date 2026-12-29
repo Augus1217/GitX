@@ -6,9 +6,36 @@ internal static class GlobalNavVisibilityTests
     {
         TestDefaults(check);
         TestLegacyJsonAndRoundTrip(root, check);
+        TestRepoTabBarVisibility(root, check);
         TestVisibilityAndDefaultModes(check);
         TestFallbackPriority(check);
         TestStartupTarget(check);
+    }
+
+    private static void TestRepoTabBarVisibility(string root, Action<bool, string> check)
+    {
+        var defaults = new WorkspaceState();
+        check(defaults.ShowRepoTabBar, "repo tab bar defaults to visible");
+
+        var dir = Path.Combine(root, ".git", "settings-repo-tab-bar");
+        Directory.CreateDirectory(dir);
+        var legacyFile = Path.Combine(dir, "legacy.json");
+        File.WriteAllText(legacyFile, """{"Theme":"Dark"}""");
+        var legacy = WorkspaceState.Load(legacyFile);
+        check(legacy.ShowRepoTabBar, "legacy workspace.json missing ShowRepoTabBar defaults to true");
+
+        var roundTripFile = Path.Combine(dir, "roundtrip.json");
+        var hidden = new WorkspaceState { ShowRepoTabBar = false };
+        hidden.OpenTabs.Add(Path.Combine(root, "alpha"));
+        hidden.ActiveTab = Path.Combine(root, "alpha");
+        hidden.Save(roundTripFile);
+        var reloaded = WorkspaceState.Load(roundTripFile);
+        check(!reloaded.ShowRepoTabBar && reloaded.OpenTabs.Count == 1 && reloaded.ActiveTab == hidden.ActiveTab,
+            "workspace.json round-trips ShowRepoTabBar=false without clearing tabs");
+
+        check(!hidden.ShouldShowRepoTabBar(0) && !hidden.ShouldShowRepoTabBar(2)
+              && !defaults.ShouldShowRepoTabBar(0) && defaults.ShouldShowRepoTabBar(1) && defaults.ShouldShowRepoTabBar(3),
+            "ShouldShowRepoTabBar matches setting and open tab count");
     }
 
     private static void TestDefaults(Action<bool, string> check)

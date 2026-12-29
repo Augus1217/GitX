@@ -9,6 +9,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Rejected push recovery (macOS & Windows, #29)** — When a non-force push is rejected due to remote commits, offer Merge or Rebase recovery with an optional one-shot retry for that branch only. Conflicts and stale branch/remote changes stop the retry safely.
+
+- **Branch directory tree (macOS & Windows, #28)** — Group branches by directory in the branch drawer, branches tab, and branch switcher with a toggle to switch back to a flat list. Supports slash-containing remote names, flat search results, and auto-expanding ancestors when switching branches.
+
+- **Untracked branch pull source picker (macOS & Windows, #27)** — Pulling a branch without an upstream lets you pick a remote and branch, refresh refs, optionally set upstream after a successful pull, or publish the current branch safely with an empty lease.
+
+- **Repository tab bar toggle (macOS & Windows)** — Add a General setting to show or hide the top repository tab bar while preserving open tabs, pinned state, and session restoration.
+
 - **Text & Spacing (macOS & Windows)** — Switch between four presets or tune ten font and spacing settings with a live preview. The default preserves existing sizes. GitX remembers custom values across restarts and preset changes.
 
 - **Branch switcher search (macOS & Windows, #25)** — Click the top branch badge to search local and remote branches with case-insensitive filtering, arrow-key navigation, Enter to switch or track, and empty-repository messaging.
