@@ -236,9 +236,18 @@ public sealed partial class MainWindow
         Save();
     }
 
+    private void ApplyRepoTabBarVisibility()
+    {
+        DrawTabs();
+        UpdateTabsScrollMaxWidth();
+    }
+
     private void DrawTabs()
     {
+        bool show = State.ShouldShowRepoTabBar(tabs.Count);
+        TabsScroll.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
         Tabs.Children.Clear();
+        if (!show) return;
         var dark = IsDark;
         var duplicateNames = DuplicateProjectNames();
         foreach (var p in tabs.OrderByDescending(x => x.Pinned))
@@ -309,6 +318,7 @@ public sealed partial class MainWindow
                 StopWatching();
                 ResetMergeInsights();
                 branchSnapshot = null;
+                branchFolderExpansion.Clear();
                 preview?.Cancel();
                 commitPreview?.Cancel();
                 pinnedCompareBase = null;

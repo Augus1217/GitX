@@ -390,6 +390,19 @@ public sealed partial class MainWindow
                     foreach (var w in OpenWindows.ToArray()) w.ApplyGlobalNavVisibility();
                 };
 
+                var showRepoTabBarToggle = new ToggleSwitch
+                {
+                    IsOn = State.ShowRepoTabBar,
+                    OnContent = "", OffContent = "", MinWidth = 0
+                };
+                showRepoTabBarToggle.Toggled += (_, _) =>
+                {
+                    if (State.ShowRepoTabBar == showRepoTabBarToggle.IsOn) return;
+                    State.ShowRepoTabBar = showRepoTabBarToggle.IsOn;
+                    Save();
+                    foreach (var w in OpenWindows.ToArray()) w.ApplyRepoTabBarVisibility();
+                };
+
                 bodyHost.Children.Add(MakeCard(
                     T("外观与体验", "Appearance & Experience"), "\uE790",
                     Color.FromArgb(255, 0x4A, 0x8E, 0xF7),
@@ -399,6 +412,7 @@ public sealed partial class MainWindow
                         repoAccentSection,
                         SettingRow(T("显示「全局总览」", "Show Overview"), T("在侧边栏顶部显示全局总览入口", "Show the Overview entry at the top of the sidebar"), showOverviewToggle),
                         SettingRow(T("显示「数据统计」", "Show Analytics"), T("在侧边栏顶部显示跨仓库数据统计入口", "Show the cross-repo Analytics entry at the top of the sidebar"), showStatsToggle),
+                        SettingRow(T("显示顶部仓库标签栏", "Show Repository Tab Bar"), T("在窗口顶部显示已打开的仓库标签与快速切换入口", "Show open repository tabs and quick switch pill at the top of the window"), showRepoTabBarToggle),
                         SettingRow(T("自动监听本地文件改动", "Auto-watch Local Changes"), T("通过文件系统监听自动刷新工作区状态", "Automatically refresh workspace status on file changes"), autoRefreshToggle),
                         SettingRow(
                             T("筛选后提交前二次确认", "Confirm commits with filtered files"),
