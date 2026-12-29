@@ -265,7 +265,6 @@ internal static class BranchChecks
             var repo = await SetupDiverged($"rej-rb{rebase}-rt{retry}");
             Task RunGit(params string[] args) => git(["-C", repo.Root, .. args]);
             if (rebase) await RunGit("fetch", "-q", "origin");
-            var before = (await repo.BranchCommit("origin/main", default)).Hash;
             var serverBefore = await ReadGit(repo.Root, "--git-dir=server.git", "rev-parse", "main");
             RejectedPushInfo? rejection = null;
             var plan = await repo.PreparePush(default);
@@ -282,7 +281,7 @@ internal static class BranchChecks
                   && parents.Length == (rebase ? 1 : 2)
                   && File.Exists(Path.Combine(repo.Root, "peer.txt"))
                   && File.Exists(Path.Combine(repo.Root, "local.txt")),
-                $"UpdateRejectedPush handles rebase={rebase}, retry={retry} cleanly (before={before[..7]})");
+                $"UpdateRejectedPush handles rebase={rebase}, retry={retry} cleanly");
         }
 
         // Conflict stops push & stale branch switch rejected
