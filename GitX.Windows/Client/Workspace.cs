@@ -86,6 +86,9 @@ public sealed class WorkspaceState
     public bool ConfirmFilteredCommit { get; set; } = true;
     public bool ShowGlobalOverview { get; set; } = true;
     public bool ShowGlobalStats { get; set; } = true;
+    public bool ShowRepoTabBar { get; set; } = true;
+
+    public bool ShouldShowRepoTabBar(int openTabCount) => ShowRepoTabBar && openTabCount > 0;
 
     [System.Text.Json.Serialization.JsonIgnore]
     public bool HasAnyGlobalNavEntry => ShowGlobalOverview || ShowGlobalStats;
@@ -361,6 +364,7 @@ public sealed class WorkspaceState
             ConfirmFilteredCommit = ConfirmFilteredCommit,
             ShowGlobalOverview = ShowGlobalOverview,
             ShowGlobalStats = ShowGlobalStats,
+            ShowRepoTabBar = ShowRepoTabBar,
             MergeDisplay = MergeDisplay ?? new(),
             Layout = (Layout ?? new()).Clone(),
             SkippedVersion = SkippedVersion,

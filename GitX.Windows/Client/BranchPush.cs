@@ -52,7 +52,10 @@ public sealed partial class Repository
         else if (lease) args.Add($"--force-with-lease={dest}");
         bool publish = target == PushDestination.Normal && plan.Upstream.Length == 0;
         if (publish) args.Add("--set-upstream");
-        args.AddRange(["--", remote, (publish ? "refs/heads/" + plan.Local : plan.Tip) + ":" + dest]);
+        string fromRef = publish ? "refs/heads/" + plan.Local : plan.Tip;
+        args.AddRange(["--", remote, fromRef + ":" + dest]);
+        if (target != PushDestination.CreateSameName && !lease)
+            return await PushWithRecoveryAsync(args.ToArray(), plan, remote, fromRef, lease, publish, default);
         return await Git(args.ToArray(), default);
     }
 }
