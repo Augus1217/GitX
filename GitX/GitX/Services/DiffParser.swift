@@ -91,19 +91,31 @@ enum DiffParser {
             }
 
             if line.hasPrefix("--- ") && hunkHeader == nil {
-                let path = stripDiffPrefix(String(line.dropFirst(4)), prefix: "a/")
-                if path != "/dev/null" {
+                if let path = parseFileHeaderPath(line.dropFirst(4), prefix: "a/"), path != "/dev/null" {
                     currentOldPath = path
                 }
                 continue
             }
 
             if line.hasPrefix("+++ ") && hunkHeader == nil {
-                let path = stripDiffPrefix(String(line.dropFirst(4)), prefix: "b/")
-                if path != "/dev/null" {
+                if let path = parseFileHeaderPath(line.dropFirst(4), prefix: "b/"), path != "/dev/null" {
                     currentNewPath = path
                 }
                 continue
+            }
+
+            if hunkHeader == nil {
+                // 纯重命名和复制没有正文路径，用扩展头确定各自的完整文件名。
+                if line.hasPrefix("rename from ") || line.hasPrefix("copy from ") {
+                    let prefix = line.hasPrefix("rename") ? "rename from " : "copy from "
+                    currentOldPath = decodePath(line.dropFirst(prefix.count))
+                    continue
+                }
+                if line.hasPrefix("rename to ") || line.hasPrefix("copy to ") {
+                    let prefix = line.hasPrefix("rename") ? "rename to " : "copy to "
+                    currentNewPath = decodePath(line.dropFirst(prefix.count))
+                    continue
+                }
             }
 
             if line.hasPrefix("@@ ") {
@@ -177,13 +189,9 @@ enum DiffParser {
         return files
     }
 
-    /// Generates a valid unified diff patch for a single hunk suitable for `git apply`.
+    /// 为单个差异块生成可由 git apply 应用的补丁。
     static func buildHunkPatch(filePath: String, oldPath: String? = nil, hunk: DiffHunk) -> String {
-        let aPath = oldPath ?? filePath
-        var lines: [String] = []
-        lines.append("diff --git a/\(aPath) b/\(filePath)")
-        lines.append("--- a/\(aPath)")
-        lines.append("+++ b/\(filePath)")
+        var lines = patchHeader(oldPath: oldPath ?? filePath, newPath: filePath)
         lines.append(hunk.header)
 
         for line in hunk.lines {
@@ -387,11 +395,7 @@ enum DiffParser {
 
         guard !hunkPatches.isEmpty else { return nil }
 
-        let aPath = file.oldPath ?? file.newPath
-        var lines: [String] = []
-        lines.append("diff --git a/\(aPath) b/\(file.newPath)")
-        lines.append("--- a/\(aPath)")
-        lines.append("+++ b/\(file.newPath)")
+        var lines = patchHeader(oldPath: file.oldPath ?? file.newPath, newPath: file.newPath)
         lines.append(contentsOf: hunkPatches)
         return lines.joined(separator: "\n") + "\n"
     }
@@ -463,22 +467,91 @@ enum DiffParser {
         return (oldRange, newRange)
     }
 
+    /// 解析文件级差异头。未加引号的路径也可能含空格。
     private static func parseGitHeaderPaths(_ line: String) -> (old: String?, new: String?) {
-        let rest = String(line.dropFirst("diff --git ".count))
-        let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
-        guard parts.count == 2 else { return (nil, rest) }
-        return (
-            stripDiffPrefix(parts[0], prefix: "a/"),
-            stripDiffPrefix(parts[1], prefix: "b/")
+        let paths = line.dropFirst("diff --git ".count)
+        guard let firstSpace = paths.firstIndex(of: " ") else { return (nil, decodePath(paths)) }
+
+        // 保留没有标准前缀的差异头原有的分隔方式。
+        var pair = (
+            old: parseFileHeaderPath(paths[..<firstSpace], prefix: "a/"),
+            new: parseFileHeaderPath(paths[paths.index(after: firstSpace)...], prefix: "b/")
         )
+        for separator in paths.indices where paths[separator] == " " {
+            let right = paths[paths.index(after: separator)...]
+            guard right.hasPrefix("b/") || right.hasPrefix("\"b/"),
+                  let old = parseFileHeaderPath(paths[..<separator], prefix: "a/"),
+                  let new = parseFileHeaderPath(right, prefix: "b/") else { continue }
+            // 同名路径可以消除文件名含「 b/」时的歧义。不同名路径稍后由扩展头确认。
+            if old == new { return (old, new) }
+            pair = (old, new)
+        }
+        return pair
     }
 
-    private static func stripDiffPrefix(_ path: String, prefix: String) -> String {
-        var cleaned = path.trimmingCharacters(in: CharacterSet(charactersIn: "\""))
-        if cleaned.hasPrefix(prefix) {
-            cleaned = String(cleaned.dropFirst(prefix.count))
+    /// 读取正文文件头，移除 Git 在路径后添加的制表符及差异前缀。
+    private static func parseFileHeaderPath(_ field: Substring, prefix: String) -> String? {
+        let token = field.prefix { $0 != "\t" }
+        guard let path = decodePath(token) else { return nil }
+        return path.hasPrefix(prefix) ? String(path.dropFirst(prefix.count)) : path
+    }
+
+    /// Git 的八进制转义表示字节，必须拼回 UTF-8 后再解码。
+    private static func decodePath(_ token: Substring) -> String? {
+        guard token.first == "\"" else { return String(token) }
+        guard token.count >= 2, token.last == "\"" else { return nil }
+        var input = token.dropFirst().dropLast().utf8.makeIterator()
+        var bytes: [UInt8] = []
+        while let byte = input.next() {
+            if byte != UInt8(ascii: "\\") {
+                guard byte != UInt8(ascii: "\"") else { return nil }
+                bytes.append(byte)
+                continue
+            }
+            guard let escape = input.next() else { return nil }
+            switch escape {
+            case UInt8(ascii: "a"): bytes.append(7)
+            case UInt8(ascii: "b"): bytes.append(8)
+            case UInt8(ascii: "t"): bytes.append(9)
+            case UInt8(ascii: "n"): bytes.append(10)
+            case UInt8(ascii: "v"): bytes.append(11)
+            case UInt8(ascii: "f"): bytes.append(12)
+            case UInt8(ascii: "r"): bytes.append(13)
+            case UInt8(ascii: "\""), UInt8(ascii: "\\"): bytes.append(escape)
+            case 48...51:
+                guard let middle = input.next(), (48...55).contains(middle),
+                      let last = input.next(), (48...55).contains(last) else { return nil }
+                bytes.append((escape - 48) * 64 + (middle - 48) * 8 + (last - 48))
+            default:
+                return nil
+            }
         }
-        return cleaned
+        return String(bytes: bytes, encoding: .utf8)
+    }
+
+    /// 两种暂存方式共用同一种路径编码，避免补丁把转义误当成文件名。
+    private static func patchHeader(oldPath: String, newPath: String) -> [String] {
+        let before = quotePatchPath("a/" + oldPath)
+        let after = quotePatchPath("b/" + newPath)
+        return ["diff --git \(before) \(after)", "--- \(before)", "+++ \(after)"]
+    }
+
+    /// 补丁路径含空白或特殊字节时加引号，并按 Git 的格式转义。
+    private static func quotePatchPath(_ path: String) -> String {
+        // 空格可留在引号内，其余特殊字符用三位八进制字节表示。
+        func needsEscape(_ byte: UInt8) -> Bool {
+            byte < 32 || byte >= 127 || byte == UInt8(ascii: "\"") || byte == UInt8(ascii: "\\")
+        }
+        guard path.utf8.contains(where: { $0 == 32 || needsEscape($0) }) else { return path }
+        var quoted = "\""
+        for byte in path.utf8 {
+            if needsEscape(byte) {
+                quoted += "\\\(byte >> 6)\((byte >> 3) & 7)\(byte & 7)"
+            } else {
+                quoted.unicodeScalars.append(UnicodeScalar(byte))
+            }
+        }
+        return quoted + "\""
     }
 
     private static func parseHunkHeader(_ header: String) -> (oldStart: Int, oldCount: Int, newStart: Int, newCount: Int)? {

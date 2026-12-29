@@ -68,6 +68,50 @@ struct P0LineStagingIntegrationTests {
         return root
     }
 
+    /// 用真实 Git 验证特殊文件名的逐块和逐行操作，并检查实际暂存内容。
+    @Test(arguments: ["中文.txt", "含 空格.txt", "制表\t换行\n引号\"反斜杠\\.txt"], [true, false])
+    func stagesHunksAndLinesWithQuotedPaths(fileName: String, quotePath: Bool) async throws {
+        let root = try await makeRepo()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let path = root.path
+        let fileURL = root.appendingPathComponent(fileName)
+        let git = GitRunner.shared
+        try await GitService.writeLocalConfig(at: path, key: "core.quotePath", value: String(quotePath))
+        try await GitService.writeLocalConfig(at: path, key: "commit.gpgsign", value: "false")
+        try await GitService.writeLocalConfig(at: path, key: "core.hooksPath", value: ".git/empty-hooks")
+
+        // 区块中保留两类变更，用于验证逐行暂存不会顺带暂存其他内容。
+        let base = "before\nkeep\n"
+        let edited = "after\nkeep\nnew line\n"
+        try base.write(to: fileURL, atomically: true, encoding: .utf8)
+        try await GitService.stageAll(at: path)
+        try await GitService.commit(at: path, message: "base")
+        try edited.write(to: fileURL, atomically: true, encoding: .utf8)
+
+        let changes = try await GitService.workingChanges(at: path)
+        let change = try #require(changes.changes.first { $0.path == fileName })
+        let diff = try #require(try await GitService.diff(at: path, file: change, staged: false).first)
+        let hunk = try #require(diff.hunks.first)
+        #expect(diff.oldPath == fileName)
+        #expect(diff.newPath == fileName)
+
+        try await GitService.stageHunk(at: path, filePath: diff.newPath, oldPath: diff.oldPath, hunk: hunk)
+        let wholeHunk = try await git.run(args: ["show", ":\(fileName)"], in: path).stdout
+        #expect(wholeHunk == edited)
+
+        let staged = try #require(try await GitService.diff(at: path, file: change, staged: true).first)
+        let stagedHunk = try #require(staged.hunks.first)
+        try await GitService.unstageHunk(at: path, filePath: staged.newPath, oldPath: staged.oldPath, hunk: stagedHunk)
+        let afterUnstage = try await git.run(args: ["show", ":\(fileName)"], in: path).stdout
+        #expect(afterUnstage == base)
+
+        let selected = try #require(hunk.lines.first { $0.kind == .addition && $0.content == "new line" })
+        try await GitService.stageLines(at: path, file: diff, selectedLineIDs: [selected.id])
+        let onlySelectedLine = try await git.run(args: ["show", ":\(fileName)"], in: path).stdout
+        #expect(onlySelectedLine == base + "new line\n")
+        #expect(try String(contentsOf: fileURL, encoding: .utf8) == edited)
+    }
+
     @Test func stageUnstageAndDiscardSelectedLinesWithinSingleAndMultipleHunks() async throws {
         let root = try await makeRepo()
         defer { try? FileManager.default.removeItem(at: root) }
