@@ -320,7 +320,7 @@ struct CreateBranchSheet: View {
     }
 }
 
-private struct BranchSearchPicker<Item: Identifiable>: View {
+struct BranchSearchPicker<Item: Identifiable>: View {
     let title: String
     let entries: [Item]
     let text: (Item) -> String
@@ -341,7 +341,7 @@ private struct BranchSearchPicker<Item: Identifiable>: View {
                 Text(title).lineLimit(1).truncationMode(.middle)
                 Spacer()
                 Image(systemName: "chevron.down").font(.caption)
-            }.glassInputField()
+            }.glassInputField().contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .popover(isPresented: $open) {
