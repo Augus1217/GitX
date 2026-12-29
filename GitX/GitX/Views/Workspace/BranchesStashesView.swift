@@ -140,10 +140,12 @@ struct BranchesStashesView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: metrics.section(14)) {
                 VStack(alignment: .leading, spacing: metrics.row(8)) {
-                    MergeBranchHeader(model: model)
-                    ForEach(model.displayedLocalBranches) { branch in
-                        branchRow(branch)
+                    HStack {
+                        MergeBranchHeader(model: model)
+                        Spacer(minLength: 0)
+                        BranchGroupingButton(model: model)
                     }
+                    BranchTreeRows(model: model, rows: model.branchRows(model.displayedLocalBranches), leaf: branchRow)
                 }
                 .glassCard(cornerRadius: 16, padding: 14)
 
@@ -151,9 +153,7 @@ struct BranchesStashesView: View {
                     VStack(alignment: .leading, spacing: metrics.row(8)) {
                         Text(lang.t("远程分支 (\(model.remoteBranches.count))", "Remote Branches (\(model.remoteBranches.count))"))
                             .font(.system(size: metrics.title(13.5), weight: .semibold))
-                        ForEach(model.remoteBranches) { branch in
-                            branchRow(branch)
-                        }
+                        BranchTreeRows(model: model, rows: model.branchRows(model.remoteBranches), leaf: branchRow)
                     }
                     .glassCard(cornerRadius: 16, padding: 14)
                 }
@@ -161,7 +161,7 @@ struct BranchesStashesView: View {
         }
     }
 
-    private func branchRow(_ branch: GitBranch) -> some View {
+    private func branchRow(_ branch: GitBranch, title: String) -> some View {
         let occupied = (!branch.isRemote && !branch.isCurrent) ? model.worktreeByBranch[branch.name] : nil
 
         return HoverableListSurface(isHighlighted: branch.isCurrent, cornerRadius: 11) {
@@ -173,7 +173,8 @@ struct BranchesStashesView: View {
 
                 VStack(alignment: .leading, spacing: metrics.detailGap(2.5)) {
                     HStack(spacing: 6) {
-                        Text(branch.name)
+                        Text(title)
+                            .help(branch.name)
                             .font(.system(size: metrics.body(13), weight: branch.isCurrent ? .bold : .medium))
                         if branch.isCurrent {
                             StatusBadgePill(text: lang.t("当前", "Current"), tint: Color(hex: 0x10B981), filled: true)

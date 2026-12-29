@@ -367,25 +367,74 @@ struct BranchSearchTests {
         let main = branch("main")
         let feat = branch("feat/demo")
         let remote = branch("origin/feat/demo", remote: true)
-        let matches = [main, feat, remote]
+        let matches = BranchTreeRow.rows([main, feat, remote], expansion: [:], grouped: false)
 
         // submitTarget
-        #expect(GitBranch.submitTarget(in: matches, query: "", highlightedID: nil) == nil)
-        #expect(GitBranch.submitTarget(in: matches, query: "   ", highlightedID: feat.id) == feat)
-        #expect(GitBranch.submitTarget(in: matches, query: "feat", highlightedID: nil) == main)
-        #expect(GitBranch.submitTarget(in: matches, query: "feat", highlightedID: remote.id) == remote)
-        #expect(GitBranch.submitTarget(in: matches, query: "feat", highlightedID: "local:stale") == main)
-        #expect(GitBranch.submitTarget(in: matches, query: "", highlightedID: "local:stale") == nil)
-        #expect(GitBranch.submitTarget(in: [], query: "missing", highlightedID: nil) == nil)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "", highlightedID: nil) == nil)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "   ", highlightedID: feat.id)?.id == feat.id)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "feat", highlightedID: nil)?.id == main.id)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "feat", highlightedID: remote.id)?.id == remote.id)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "feat", highlightedID: "local:stale")?.id == main.id)
+        #expect(BranchTreeRow.submitTarget(in: matches, query: "", highlightedID: "local:stale") == nil)
+        #expect(BranchTreeRow.submitTarget(in: [], query: "missing", highlightedID: nil) == nil)
 
         // stepHighlight
-        #expect(GitBranch.stepHighlight(in: [], currentID: nil, delta: 1) == nil)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: nil, delta: 1) == main.id)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: nil, delta: -1) == remote.id)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: main.id, delta: 1) == feat.id)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: main.id, delta: -1) == main.id)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: remote.id, delta: 1) == remote.id)
-        #expect(GitBranch.stepHighlight(in: matches, currentID: remote.id, delta: -1) == feat.id)
+        #expect(BranchTreeRow.stepHighlight(in: [], currentID: nil, delta: 1) == nil)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: nil, delta: 1) == main.id)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: nil, delta: -1) == remote.id)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: main.id, delta: 1) == feat.id)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: main.id, delta: -1) == main.id)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: remote.id, delta: 1) == remote.id)
+        #expect(BranchTreeRow.stepHighlight(in: matches, currentID: remote.id, delta: -1) == feat.id)
+    }
+}
+
+extension GitTrackingBranchTests {
+    @MainActor @Test func directoryRowsPreserveFullRefsAndRevealNewCurrentBranch() async throws {
+        try await withRepo { path in
+            let git = GitRunner.shared
+            for args in [["branch", "feature/account/login"], ["branch", "feature/account/logout"],
+                         ["branch", "feature/payment/login"], ["remote", "add", "team/fork", "."],
+                         ["update-ref", "refs/remotes/team/fork/feature/account/login", "HEAD"]] {
+                try await git.run(args: args, in: path)
+            }
+            let store = AppStore(persistence: RepoStorePersistence(baseDirectory: URL(fileURLWithPath: path).appendingPathComponent("config")))
+            let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+            model.branches = try await GitService.branches(at: path)
+            let initial = model.branchRows(model.localBranches)
+            #expect(initial.map(\.title) == ["main", "feature"])
+            let target = try #require(BranchTreeRow.submitTarget(in: initial, query: "", highlightedID: initial.last?.id))
+            guard case let .folder(folder) = target.item else { Issue.record("Expected a directory"); return }
+            #expect(folder.count == 3)
+            #expect(!folder.expanded)
+            model.branchFolderExpansion[folder.path] = true
+            let nested = model.branchRows(model.localBranches)
+            #expect(nested.map(\.title) == ["main", "feature", "account", "payment"])
+            model.branchFolderExpansion[nested[2].id] = true
+            model.branchFolderExpansion[nested[3].id] = true
+            let expanded = model.branchRows(model.localBranches)
+            let logins = expanded.filter { $0.title == "login" }
+            #expect(logins.count == 2)
+            #expect(Set(logins.map(\.id)).count == 2)
+            #expect(logins.allSatisfy { $0.depth == 2 })
+            let remotes = model.branchRows(model.remoteBranches)
+            #expect(remotes.map(\.title) == ["team/fork"])
+            model.branchFolderExpansion[remotes[0].id] = true
+            #expect(model.branchRows(model.remoteBranches).map(\.title) == ["team/fork", "feature"])
+
+            model.branchFolderExpansion[folder.path] = false
+            let matches = GitBranch.search(model.localBranches, query: "login")
+            #expect(model.branchRows(matches.local, searching: true).map(\.title) == ["feature/account/login", "feature/payment/login"])
+            #expect(model.branchRows(model.localBranches).count == 2)
+            model.groupBranchesByDirectory = false
+            #expect(model.branchRows(model.localBranches).map(\.title) == model.localBranches.map(\.name))
+            model.groupBranchesByDirectory = true
+            try await git.run(args: ["switch", "feature/payment/login"], in: path)
+            model.branches = try await GitService.branches(at: path)
+            let visible = model.branchRows(model.localBranches)
+            #expect(visible.contains { $0.id == "local:feature/payment/login" })
+            #expect(model.branchFolderExpansion[remotes[0].id] == true)
+        }
     }
 }
 

@@ -273,7 +273,22 @@ final class RepositoryWorkspaceModel {
     private var loadedCommitTreeHash: String? = nil
 
     // Branches / Stashes / Tags / Worktrees / Remotes
-    var branches: [GitBranch] = []
+    var groupBranchesByDirectory = true
+    var branchFolderExpansion: [String: Bool] = [:]
+
+    func branchRows(_ branches: [GitBranch], searching: Bool = false) -> [BranchTreeRow] {
+        BranchTreeRow.rows(branches, expansion: branchFolderExpansion, grouped: groupBranchesByDirectory && !searching)
+    }
+
+    var branches: [GitBranch] = [] {
+        didSet {
+            // A checkout via search may land inside a directory the user had collapsed.
+            guard !branchFolderExpansion.isEmpty,
+                  let current = branches.first(where: \.isCurrent)?.fullRef,
+                  current != oldValue.first(where: \.isCurrent)?.fullRef else { return }
+            branchFolderExpansion = branchFolderExpansion.filter { !current.hasPrefix($0.key) }
+        }
+    }
     var tags: [GitTag] = []
     var stashes: [GitStash] = []
     var remotes: [GitRemote] = []
