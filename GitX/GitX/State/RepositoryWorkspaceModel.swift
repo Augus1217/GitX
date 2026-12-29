@@ -85,10 +85,11 @@ struct FlatFileTreeRow: Identifiable, Hashable, Sendable {
         func walk(_ nodes: [FileTreeNode], depth: Int) {
             for node in nodes {
                 let collapseKey = scopeKey.isEmpty ? node.fullPath : "\(scopeKey)::\(node.fullPath)"
+                let rowID = scopeKey.isEmpty ? node.id : "\(scopeKey)::\(node.id)"
                 let isCollapsed = node.isDirectory && collapsedDirectories.contains(collapseKey)
                 let descendants = node.isDirectory ? collectDescendants(node) : (node.change.map { [$0.path] } ?? [])
                 result.append(FlatFileTreeRow(
-                    id: node.id,
+                    id: rowID,
                     name: node.name,
                     fullPath: node.fullPath,
                     collapseKey: collapseKey,

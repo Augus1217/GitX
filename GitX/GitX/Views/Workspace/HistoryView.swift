@@ -981,10 +981,10 @@ struct HistoryView: View {
                             }
                         }
                     } else {
-                        ForEach(model.stagedFiles) { file in
+                        ForEach(model.stagedFiles, id: \.stagedRowID) { file in
                             inlineChangeRow(file, staged: true)
                         }
-                        ForEach(model.unstagedFiles) { file in
+                        ForEach(model.unstagedFiles, id: \.unstagedRowID) { file in
                             inlineChangeRow(file, staged: false)
                         }
                     }

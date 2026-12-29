@@ -49,6 +49,8 @@ enum GitChangeKind: String, Codable, Hashable, Sendable {
 
 struct GitFileChange: Identifiable, Hashable, Sendable {
     var id: String { "\(path)|\(indexKind?.rawValue ?? "-")|\(workTreeKind?.rawValue ?? "-")" }
+    var stagedRowID: String { "staged::\(id)" }
+    var unstagedRowID: String { "unstaged::\(id)" }
     var path: String
     var oldPath: String?
     var indexKind: GitChangeKind?
