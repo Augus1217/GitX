@@ -183,6 +183,27 @@ internal static class WindowsParityTests
               && flat.All(r => !r.IsFolder && r.Depth == 0),
             "BranchTree returns flat rows when grouping is disabled or searching");
 
+        var many = Enumerable.Range(1, 255).Select(i => Local($"zz{i:D3}")).ToArray();
+        BranchRef[] longList = [main, acctLogin, acctLogout, .. many];
+        var (visible, more) = BranchTree.SwitcherSection(longList, expansion, grouped: false);
+        var up = BranchTree.StepHighlight(visible, null, -1);
+        check(visible.Length == 250 && more == 8 && up == "refs/heads/zz247"
+              && BranchTree.SubmitTarget(visible, "", up)?.Branch?.Name == "zz247"
+              && BranchTree.SubmitTarget(visible, "", many[^1].FullRef) == null,
+            "switcher limits Up and Enter to rendered branches");
+        var (grouped, hidden) = BranchTree.SwitcherSection(longList, new Dictionary<string, bool>(), grouped: true);
+        check(grouped.Length == 250 && hidden == 7 && BranchTree.StepHighlight(grouped, null, -1) == "refs/heads/zz249",
+            "switcher limits navigation after grouping and excludes hidden folders");
+        var (remoteSection, remoteMore) = BranchTree.SwitcherSection(
+            many.Select(b => Remote("origin", b.Name)).ToArray(), expansion, grouped: false);
+        check(remoteMore == 5 && BranchTree.StepHighlight([.. visible, .. remoteSection], visible[^1].Id, 1) == remoteSection[0].Id
+              && BranchTree.StepHighlight(remoteSection, null, -1) == "refs/remotes/origin/zz250",
+            "switcher applies independent local and remote limits and crosses between visible sections");
+        var match = BranchSearch.Filter(new BranchCatalog([], longList, []), "zz255");
+        var (searched, left) = BranchTree.SwitcherSection(match.Local, expansion, grouped: false);
+        check(left == 0 && BranchTree.SubmitTarget(searched, "zz255", null)?.Branch == many[^1],
+            "filtering can reveal a branch beyond the initial switcher limit");
+
         // Navigation over mixed folder/branch rows
         check(BranchTree.StepHighlight(initial, null, 1) == initial[0].Id
               && BranchTree.StepHighlight(initial, initial[0].Id, 1) == initial[1].Id

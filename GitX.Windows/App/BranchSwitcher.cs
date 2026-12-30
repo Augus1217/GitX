@@ -10,7 +10,7 @@ namespace GitX.Desktop;
 
 public sealed partial class MainWindow
 {
-    private void RepoBranchButtonClicked(object sender, RoutedEventArgs args)
+    private async void RepoBranchButtonClicked(object sender, RoutedEventArgs args)
     {
         if (repo == null || busy) return;
         var currentRepo = repo;
@@ -117,10 +117,10 @@ public sealed partial class MainWindow
         BranchCatalog? catalog = branchSnapshot?.Catalog ?? cachedBranchCatalog;
         Worktree[] trees = branchSnapshot?.Trees ?? cachedWorktrees;
         string? highlightedId = null;
-        BranchTreeRow[] allRows = [];
+        string renderedQuery = "";
+        BranchTreeRow[] visibleRows = [];
         var rowButtons = new Dictionary<string, (Button Button, BranchRef? Branch)>(StringComparer.Ordinal);
         bool closed = false;
-        var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
 
         Brush RowBackground(BranchRef? branch, bool highlighted)
         {
@@ -158,22 +158,23 @@ public sealed partial class MainWindow
         {
             if (closed) return;
             var query = searchBox.Text;
-            var trimmed = query.Trim();
-            bool searching = trimmed.Length > 0;
+            if (query != renderedQuery) resetScroll = true;
+            renderedQuery = query;
+            bool searching = !string.IsNullOrWhiteSpace(query);
             clearBtn.Visibility = query.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             var result = BranchSearch.Filter(catalog, query);
             bool grouped = groupBranchesByDirectory && !searching;
-            var localRows = BranchTree.BuildRows(result.Local, branchFolderExpansion, grouped);
-            var remoteRows = BranchTree.BuildRows(result.Remote, branchFolderExpansion, grouped);
-            allRows = [.. localRows, .. remoteRows];
-            if (highlightedId != null && !allRows.Any(r => r.Id == highlightedId))
-                highlightedId = searching ? allRows.FirstOrDefault()?.Id : null;
+            var (localRows, localHidden) = BranchTree.SwitcherSection(result.Local, branchFolderExpansion, grouped);
+            var (remoteRows, remoteHidden) = BranchTree.SwitcherSection(result.Remote, branchFolderExpansion, grouped);
+            visibleRows = [.. localRows, .. remoteRows];
+            if (resetScroll || (highlightedId != null && !visibleRows.Any(r => r.Id == highlightedId)))
+                highlightedId = searching ? visibleRows.FirstOrDefault()?.Id : null;
 
             listHost.Children.Clear();
             rowButtons.Clear();
 
-            if (allRows.Length == 0)
+            if (visibleRows.Length == 0)
             {
                 listHost.Children.Add(new TextBlock
                 {
@@ -190,8 +191,7 @@ public sealed partial class MainWindow
                 return;
             }
 
-            const int maxPerSection = 250;
-            void AddSection(string title, BranchTreeRow[] items)
+            void AddSection(string title, BranchTreeRow[] items, int extra)
             {
                 if (items.Length == 0) return;
                 listHost.Children.Add(new TextBlock
@@ -202,7 +202,7 @@ public sealed partial class MainWindow
                     Foreground = GitXPalette.TextSecondary(dark),
                     Margin = new Thickness(10, 6, 10, 3)
                 });
-                foreach (var treeRow in items.Take(maxPerSection))
+                foreach (var treeRow in items)
                 {
                     bool isHighlighted = treeRow.Id == highlightedId;
                     if (treeRow.Folder is { } folder)
@@ -285,13 +285,12 @@ public sealed partial class MainWindow
                     rowButtons[treeRow.Id] = (btn, branch);
                     listHost.Children.Add(btn);
                 }
-                if (items.Length > maxPerSection)
+                if (extra > 0)
                 {
-                    int extra = items.Length - maxPerSection;
                     listHost.Children.Add(new TextBlock
                     {
-                        Text = T($"仅显示前 {maxPerSection} 项，还有 {extra} 项，请输入关键词筛选",
-                                 $"Showing first {maxPerSection} of {items.Length}; type to filter"),
+                        Text = T($"仅显示前 {items.Length} 项，还有 {extra} 项，请输入关键词筛选",
+                                 $"Showing first {items.Length} of {items.Length + extra}; type to filter"),
                         FontSize = UI.Detail(10.5),
                         Foreground = GitXPalette.TextSecondary(dark),
                         Margin = new Thickness(10, 4, 10, 4),
@@ -300,8 +299,8 @@ public sealed partial class MainWindow
                 }
             }
 
-            AddSection(T("本地分支", "Local Branches"), localRows);
-            AddSection(T("远程分支", "Remote Branches"), remoteRows);
+            AddSection(T("本地分支", "Local Branches"), localRows, localHidden);
+            AddSection(T("远程分支", "Remote Branches"), remoteRows, remoteHidden);
             if (resetScroll) scroller.ChangeView(null, 0, null, true);
         }
 
@@ -312,35 +311,33 @@ public sealed partial class MainWindow
             searchBox.Focus(FocusState.Programmatic);
         };
 
-        searchBox.TextChanged += (_, _) =>
+        // WinUI can deliver a key before TextChanged for the latest edit.
+        void SyncSearch()
         {
-            var term = searchBox.Text.Trim();
-            var next = BranchSearch.Filter(catalog, searchBox.Text);
-            bool grouped = groupBranchesByDirectory && term.Length == 0;
-            var nextAll = BranchTree.BuildRows(next.Local, branchFolderExpansion, grouped)
-                .Concat(BranchTree.BuildRows(next.Remote, branchFolderExpansion, grouped))
-                .ToArray();
-            highlightedId = term.Length == 0 ? null : nextAll.FirstOrDefault()?.Id;
-            RenderList(resetScroll: true);
-        };
+            if (renderedQuery != searchBox.Text) RenderList(resetScroll: true);
+        }
+
+        searchBox.TextChanged += (_, _) => SyncSearch();
 
         searchBox.PreviewKeyDown += (_, e) =>
         {
+            if (closed || e.Key is not (VirtualKey.Down or VirtualKey.Up or VirtualKey.Enter)) return;
+            SyncSearch();
             if (e.Key == VirtualKey.Down)
             {
-                highlightedId = BranchTree.StepHighlight(allRows, highlightedId, 1);
+                highlightedId = BranchTree.StepHighlight(visibleRows, highlightedId, 1);
                 UpdateHighlightVisuals(scrollToHighlighted: true);
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Up)
             {
-                highlightedId = BranchTree.StepHighlight(allRows, highlightedId, -1);
+                highlightedId = BranchTree.StepHighlight(visibleRows, highlightedId, -1);
                 UpdateHighlightVisuals(scrollToHighlighted: true);
                 e.Handled = true;
             }
             else if (e.Key == VirtualKey.Enter)
             {
-                var target = BranchTree.SubmitTarget(allRows, searchBox.Text, highlightedId);
+                var target = BranchTree.SubmitTarget(visibleRows, searchBox.Text, highlightedId);
                 if (target != null)
                 {
                     e.Handled = true;
@@ -371,7 +368,6 @@ public sealed partial class MainWindow
         flyout.Closed += (_, _) =>
         {
             closed = true;
-            cts.Cancel();
             flyout.Content = null;
         };
 
@@ -379,40 +375,36 @@ public sealed partial class MainWindow
         RenderList(resetScroll: false);
         flyout.ShowAt((FrameworkElement)sender);
 
-        // Refresh branch and worktree metadata silently while keeping user input and focus intact.
+        // Only the UI thread cancels or disposes the request. Stop listening before disposal.
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(lifetime.Token);
         var token = cts.Token;
-        _ = Task.Run(async () =>
+        void CancelRefresh(object? sender, object args) => cts.Cancel();
+        flyout.Closed += CancelRefresh;
+        BranchCatalog freshCatalog;
+        Worktree[] freshTrees;
+        try
         {
-            using (cts)
-            {
-                try
-                {
-                    var freshCatalogTask = currentRepo.Branches(token);
-                    var freshTreesTask = currentRepo.Worktrees(token);
-                    await Task.WhenAll(freshCatalogTask, freshTreesTask).ConfigureAwait(false);
-                    var freshCatalog = await freshCatalogTask.ConfigureAwait(false);
-                    var freshTrees = await freshTreesTask.ConfigureAwait(false);
-                    if (closed || token.IsCancellationRequested) return;
-                    DispatcherQueue.TryEnqueue(() =>
-                    {
-                        if (closed || repo != currentRepo || token.IsCancellationRequested) return;
-                        bool changed = catalog == null
-                            || !freshCatalog.Local.SequenceEqual(catalog.Local)
-                            || !freshCatalog.Tracking.SequenceEqual(catalog.Tracking)
-                            || !freshCatalog.Remotes.SequenceEqual(catalog.Remotes)
-                            || !freshTrees.SequenceEqual(trees);
-                        BranchTree.RevealCurrentBranch(branchFolderExpansion, catalog, freshCatalog);
-                        cachedBranchCatalog = freshCatalog;
-                        cachedWorktrees = freshTrees;
-                        catalog = freshCatalog;
-                        trees = freshTrees;
-                        if (changed) RenderList(resetScroll: false);
-                    });
-                }
-                catch (OperationCanceledException) when (token.IsCancellationRequested) { }
-                catch { }
-            }
-        });
+            var catalogTask = Task.Run(() => currentRepo.Branches(token), token);
+            var treesTask = Task.Run(() => currentRepo.Worktrees(token), token);
+            await Task.WhenAll(catalogTask, treesTask);
+            freshCatalog = await catalogTask;
+            freshTrees = await treesTask;
+        }
+        catch { return; } // Keep the cached list if the background refresh fails or is cancelled.
+        finally { flyout.Closed -= CancelRefresh; }
+
+        if (closed || repo != currentRepo || token.IsCancellationRequested) return;
+        bool changed = catalog == null
+            || !freshCatalog.Local.SequenceEqual(catalog.Local)
+            || !freshCatalog.Tracking.SequenceEqual(catalog.Tracking)
+            || !freshCatalog.Remotes.SequenceEqual(catalog.Remotes)
+            || !freshTrees.SequenceEqual(trees);
+        BranchTree.RevealCurrentBranch(branchFolderExpansion, catalog, freshCatalog);
+        cachedBranchCatalog = freshCatalog;
+        cachedWorktrees = freshTrees;
+        catalog = freshCatalog;
+        trees = freshTrees;
+        if (changed) RenderList(resetScroll: false);
     }
 
     private async Task ActivateSwitchedBranch(BranchRef branch)
