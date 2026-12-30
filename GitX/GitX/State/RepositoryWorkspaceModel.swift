@@ -125,6 +125,10 @@ struct HistoryPaneLayout: Equatable, Codable, Sendable {
     var fileListWidth: CGFloat?
     // Shared by the changes and history tabs of this repository.
     var refDrawerWidth: CGFloat?
+    var graphColumnWidth: CGFloat?
+    var commitColumnWidth: CGFloat?
+    var authorColumnWidth: CGFloat?
+    var dateColumnWidth: CGFloat?
 }
 
 @Observable
@@ -2426,7 +2430,7 @@ final class RepositoryWorkspaceModel {
             let lang = L10n.current
             let computed = await Task.detached(priority: .userInitiated) { () -> ([CommitGraphRow], Int, [String: String]) in
                 let rows = CommitGraphLayout.build(commits: updatedCommits)
-                let maxLanes = min(8, max(2, rows.map(\.maxLaneCount).max() ?? 2))
+                let maxLanes = HistoryTableColumnLayout.laneCount(for: rows)
                 let now = Date()
                 let formatter = RelativeDateTimeFormatter()
                 formatter.locale = lang.locale

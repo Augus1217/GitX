@@ -133,6 +133,10 @@ final class RepoStorePersistence: Sendable {
                 ? min(WorkspaceLayoutMetrics.refDrawerMaxWidth, max(WorkspaceLayoutMetrics.refDrawerMinWidth, width))
                 : nil
         }
+        layout.graphColumnWidth = HistoryTableColumnLayout.sanitizedSavedWidth(layout.graphColumnWidth, for: .graph)
+        layout.commitColumnWidth = HistoryTableColumnLayout.sanitizedSavedWidth(layout.commitColumnWidth, for: .commit)
+        layout.authorColumnWidth = HistoryTableColumnLayout.sanitizedSavedWidth(layout.authorColumnWidth, for: .author)
+        layout.dateColumnWidth = HistoryTableColumnLayout.sanitizedSavedWidth(layout.dateColumnWidth, for: .date)
         return layout
     }
 

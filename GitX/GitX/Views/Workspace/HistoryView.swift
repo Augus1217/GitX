@@ -9,9 +9,13 @@ struct HistoryView: View {
     @State private var confirmDialog: GlassConfirmDialogData?
     @State private var hoveredInlineDropListId: UUID?
     @State private var hoveredInlineDropUnversioned = false
+    @State private var graphScrollState = HistoryGraphScrollState()
+    @State private var activeDragColumn: HistoryTableColumn?
+    @State private var dragStartWidth: CGFloat?
+    @State private var liveColumnWidths: HistoryTableColumnPreferences?
+    @State private var headerCoordinateSpaceId = UUID()
 
     private var rowHeight: CGFloat { metrics.historyRowHeight }
-    private let laneSpacing: CGFloat = 14
 
     private enum BranchScopeOption: String, CaseIterable, Identifiable {
         case all = "所有分支"
@@ -30,9 +34,17 @@ struct HistoryView: View {
             let historyWidth = max(1, historyGeo.size.width)
             let isCompact = WorkspaceLayoutMetrics.isHistoryCompact(for: historyWidth)
             let pillSize: GlassPillSize = isCompact ? .compact : .medium
-            let commitColWidth: CGFloat = max(isCompact ? 64 : 78, metrics.detail(11) * 5.5)
-            let authorColWidth: CGFloat = isCompact ? 82 : 110
-            let dateColWidth: CGFloat = isCompact ? 64 : 84
+            let cardWidth = max(1, historyWidth - leadingInset - 16)
+            let totalLaneCount = max(2, max(model.maxLanesOverall, model.mergeInsights.layout.laneCount))
+            let effectivePreferences = liveColumnWidths ?? HistoryTableColumnPreferences(from: model.historyLayout)
+            let columns = HistoryTableColumnLayout.resolve(
+                cardWidth: cardWidth,
+                isCompact: isCompact,
+                detailFontSize: metrics.detail(11),
+                laneCount: totalLaneCount,
+                preferences: effectivePreferences
+            )
+            let accentColor = GitXTheme.accentColor(for: model.effectiveAccentIndex)
 
             GlassSplitView(
                 axis: .vertical,
@@ -147,91 +159,203 @@ struct HistoryView: View {
 
                     GlassHairlineDivider()
 
-                    // Header row
-                    HStack(spacing: 0) {
-                        Text(lang.t("图表", "Graph"))
-                            .frame(width: graphColumnWidth, alignment: .leading)
-                            .padding(.leading, 12)
-                        Text(lang.t("描述与分支", "Description & Refs"))
-                            .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
-                        Text(lang.t("提交", "Commit"))
-                            .frame(width: commitColWidth, alignment: .leading)
-                        Text(lang.t("作者", "Author"))
-                            .frame(width: authorColWidth, alignment: .leading)
-                        Text(lang.t("时间", "Date"))
-                            .frame(width: dateColWidth, alignment: .trailing)
-                            .padding(.trailing, 14)
-                    }
-                    .font(.system(size: metrics.detail(11), weight: .semibold))
-                    .foregroundStyle(.secondary)
-                    .padding(.vertical, metrics.row(6))
-                    .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.65))
+                    // Header + table body share the graph wheel monitor and drag guide overlay.
+                    VStack(spacing: 0) {
+                        // Header row
+                        HStack(spacing: 0) {
+                            Text(lang.t("图表", "Graph"))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.trailing, 6)
+                                .frame(width: columns.graph, alignment: .leading)
+                                .overlay(alignment: .trailing) {
+                                    columnResizeHandle(
+                                        for: .graph,
+                                        columns: columns,
+                                        cardWidth: cardWidth,
+                                        isCompact: isCompact,
+                                        accentColor: accentColor
+                                    )
+                                    .offset(x: 5)
+                                }
+                                .padding(.leading, HistoryTableColumnLayout.leadingPadding)
 
-                    GlassHairlineDivider()
+                            Text(lang.t("描述与分支", "Description & Refs"))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.leading, 8)
+                                .padding(.trailing, 8)
+                                .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
-                    if let commit = model.locatedCommitOutsideGraph {
-                        HStack(spacing: 6) {
-                            Image(systemName: "scope")
-                            Text(commit.shortHash).monospaced()
-                            Text(commit.subject).font(.system(size: metrics.subject(11.5))).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text(lang.t("不在当前列表中", "Outside current list"))
-                                .foregroundStyle(.secondary)
+                            Text(lang.t("提交", "Commit"))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.leading, 8)
+                                .padding(.trailing, 6)
+                                .frame(width: columns.commit, alignment: .leading)
+                                .overlay(alignment: .leading) {
+                                    columnResizeHandle(
+                                        for: .commit,
+                                        columns: columns,
+                                        cardWidth: cardWidth,
+                                        isCompact: isCompact,
+                                        accentColor: accentColor
+                                    )
+                                    .offset(x: -5)
+                                }
+
+                            Text(lang.t("作者", "Author"))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.leading, 8)
+                                .padding(.trailing, 6)
+                                .frame(width: columns.author, alignment: .leading)
+                                .overlay(alignment: .leading) {
+                                    columnResizeHandle(
+                                        for: .author,
+                                        columns: columns,
+                                        cardWidth: cardWidth,
+                                        isCompact: isCompact,
+                                        accentColor: accentColor
+                                    )
+                                    .offset(x: -5)
+                                }
+
+                            Text(lang.t("时间", "Date"))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .padding(.leading, 8)
+                                .frame(width: columns.date, alignment: .trailing)
+                                .overlay(alignment: .leading) {
+                                    columnResizeHandle(
+                                        for: .date,
+                                        columns: columns,
+                                        cardWidth: cardWidth,
+                                        isCompact: isCompact,
+                                        accentColor: accentColor
+                                    )
+                                    .offset(x: -5)
+                                }
+                                .padding(.trailing, HistoryTableColumnLayout.trailingPadding)
                         }
-                        .font(.system(size: metrics.body(11.5), weight: .medium))
-                        .padding(.horizontal, 12)
-                        .frame(height: rowHeight)
-                        .background(GitXTheme.accentColor(for: model.effectiveAccentIndex).opacity(0.12))
-                    }
-                    if model.isLoadingHistory && model.graphRows.isEmpty {
-                        ProgressView(lang.t("正在加载提交历史...", "Loading commit history..."))
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else if model.graphRows.isEmpty {
-                        Text(lang.t("没有找到匹配的提交记录", "No matching commits found"))
-                            .font(.system(size: metrics.body(12.5)))
-                            .foregroundStyle(.secondary)
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                    } else {
-                        HistoryGraphScrollView(jump: model.locatedCommitOutsideGraph == nil ? model.historyJump : nil) {
-                            LazyVStack(spacing: 0) {
-                                // Virtual top row for uncommitted workspace changes (no tab switch needed)
-                                if !model.changes.isEmpty {
-                                    uncommittedTopRow(
-                                        commitColWidth: commitColWidth,
-                                        authorColWidth: authorColWidth,
-                                        dateColWidth: dateColWidth
-                                    )
-                                    Divider().padding(.leading, graphColumnWidth + 12)
-                                }
+                        .font(.system(size: metrics.detail(11), weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .padding(.vertical, metrics.row(6))
+                        .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.65))
+                        .coordinateSpace(name: headerCoordinateSpaceId)
 
-                                ForEach(model.graphRows) { row in
-                                    commitRow(
-                                        row,
-                                        commitColWidth: commitColWidth,
-                                        authorColWidth: authorColWidth,
-                                        dateColWidth: dateColWidth
-                                    )
-                                }
-                                if model.hasMoreCommits {
-                                    Button {
-                                        Task { await model.loadHistory(reset: false) }
-                                    } label: {
-                                        HStack(spacing: 6) {
-                                            if model.isLoadingHistory {
-                                                ProgressView().controlSize(.mini)
-                                            }
-                                            Text(lang.t("加载更多提交...", "Load More Commits..."))
-                                                .font(.system(size: metrics.body(12), weight: .semibold))
-                                        }
-                                        .padding(.vertical, metrics.row(10))
-                                        .frame(maxWidth: .infinity)
+                        GlassHairlineDivider()
+
+                        if let commit = model.locatedCommitOutsideGraph {
+                            HStack(spacing: 6) {
+                                Image(systemName: "scope")
+                                Text(commit.shortHash).monospaced()
+                                Text(commit.subject).font(.system(size: metrics.subject(11.5))).lineLimit(1)
+                                Spacer(minLength: 4)
+                                Text(lang.t("不在当前列表中", "Outside current list"))
+                                    .foregroundStyle(.secondary)
+                            }
+                            .font(.system(size: metrics.body(11.5), weight: .medium))
+                            .padding(.horizontal, 12)
+                            .frame(height: rowHeight)
+                            .background(accentColor.opacity(0.12))
+                        }
+                        if model.isLoadingHistory && model.graphRows.isEmpty {
+                            ProgressView(lang.t("正在加载提交历史...", "Loading commit history..."))
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else if model.graphRows.isEmpty {
+                            Text(lang.t("没有找到匹配的提交记录", "No matching commits found"))
+                                .font(.system(size: metrics.body(12.5)))
+                                .foregroundStyle(.secondary)
+                                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        } else {
+                            HistoryGraphScrollView(jump: model.locatedCommitOutsideGraph == nil ? model.historyJump : nil) {
+                                LazyVStack(spacing: 0) {
+                                    // Virtual top row for uncommitted workspace changes (no tab switch needed)
+                                    if !model.changes.isEmpty {
+                                        uncommittedTopRow(columns: columns)
+                                        Divider().padding(.leading, columns.graph + HistoryTableColumnLayout.leadingPadding)
                                     }
-                                    .buttonStyle(.plain)
-                                    .foregroundStyle(GitXTheme.accentColor(for: model.effectiveAccentIndex))
+
+                                    ForEach(model.graphRows) { row in
+                                        commitRow(row, columns: columns)
+                                    }
+                                    if model.hasMoreCommits {
+                                        Button {
+                                            Task { await model.loadHistory(reset: false) }
+                                        } label: {
+                                            HStack(spacing: 6) {
+                                                if model.isLoadingHistory {
+                                                    ProgressView().controlSize(.mini)
+                                                }
+                                                Text(lang.t("加载更多提交...", "Load More Commits..."))
+                                                    .font(.system(size: metrics.body(12), weight: .semibold))
+                                            }
+                                            .padding(.vertical, metrics.row(10))
+                                            .frame(maxWidth: .infinity)
+                                        }
+                                        .buttonStyle(.plain)
+                                        .foregroundStyle(accentColor)
+                                    }
                                 }
                             }
+                            .overlay(alignment: .leading) {
+                                if columns.maxGraphScrollOffset > 0.5 {
+                                    HistoryGraphOverflowEdges(
+                                        scrollState: graphScrollState,
+                                        visibleWidth: columns.graph,
+                                        maxOffset: columns.maxGraphScrollOffset
+                                    )
+                                    .padding(.leading, HistoryTableColumnLayout.leadingPadding)
+                                }
+                            }
+
+                            if columns.maxGraphScrollOffset > 0.5 {
+                                HStack(spacing: 0) {
+                                    HistoryGraphHorizontalScrollbar(
+                                        scrollState: graphScrollState,
+                                        visibleWidth: columns.graph,
+                                        contentWidth: columns.graphContentWidth,
+                                        accentColor: accentColor
+                                    )
+                                    .padding(.leading, HistoryTableColumnLayout.leadingPadding)
+                                    Spacer(minLength: 0)
+                                }
+                                .padding(.bottom, 4)
+                            } else {
+                                Color.clear.frame(height: 8)
+                            }
                         }
-                        .padding(.bottom, 8)
+                    }
+                    .overlay(alignment: .leading) {
+                        HistoryGraphWheelMonitor(
+                            scrollState: graphScrollState,
+                            maxOffset: columns.maxGraphScrollOffset
+                        )
+                        .frame(width: HistoryTableColumnLayout.leadingPadding + columns.graph)
+                        .frame(maxHeight: .infinity)
+                        .allowsHitTesting(false)
+                    }
+                    .overlay(alignment: .topLeading) {
+                        if let activeDragColumn {
+                            let guideX = HistoryTableColumnLayout.guideX(
+                                for: activeDragColumn,
+                                resolved: columns,
+                                cardWidth: cardWidth
+                            )
+                            Rectangle()
+                                .fill(accentColor.opacity(0.45))
+                                .frame(width: 1)
+                                .frame(maxHeight: .infinity)
+                                .offset(x: guideX)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .onChange(of: columns.maxGraphScrollOffset) { _, newMax in
+                        graphScrollState.clamp(maxOffset: newMax)
+                    }
+                    .onChange(of: model.repository.id) { _, _ in
+                        graphScrollState.offset = 0
                     }
                 }
                 .glassCard(cornerRadius: 16, padding: 0)
@@ -264,15 +388,59 @@ struct HistoryView: View {
         }
     }
 
-    private var graphColumnWidth: CGFloat {
-        max(56, CGFloat(max(model.maxLanesOverall, model.mergeInsights.layout.laneCount)) * laneSpacing + 18)
+    private func columnResizeHandle(
+        for column: HistoryTableColumn,
+        columns: ResolvedHistoryColumnWidths,
+        cardWidth: CGFloat,
+        isCompact: Bool,
+        accentColor: Color
+    ) -> some View {
+        HistoryColumnResizeHandle(
+            column: column,
+            accentColor: accentColor,
+            coordinateSpaceName: headerCoordinateSpaceId,
+            onDragChanged: { translationX in
+                if activeDragColumn != column {
+                    activeDragColumn = column
+                    dragStartWidth = columns.width(for: column)
+                    liveColumnWidths = HistoryTableColumnPreferences(from: model.historyLayout)
+                }
+                let start = dragStartWidth ?? columns.width(for: column)
+                let nextWidth = HistoryTableColumnLayout.clampedDraggedWidth(
+                    for: column,
+                    startWidth: start,
+                    translationX: translationX,
+                    current: columns,
+                    cardWidth: cardWidth,
+                    isCompact: isCompact
+                )
+                let base = liveColumnWidths ?? HistoryTableColumnPreferences(from: model.historyLayout)
+                liveColumnWidths = base.setting(nextWidth, for: column)
+            },
+            onDragEnded: {
+                if let liveColumnWidths {
+                    var updated = model.historyLayout
+                    liveColumnWidths.applying(to: &updated)
+                    model.historyLayout = updated
+                }
+                activeDragColumn = nil
+                dragStartWidth = nil
+                liveColumnWidths = nil
+            },
+            onDoubleClick: {
+                withAnimation(.spring(response: 0.22, dampingFraction: 0.86)) {
+                    var updated = model.historyLayout
+                    let reset = HistoryTableColumnPreferences(from: updated).setting(nil, for: column)
+                    reset.applying(to: &updated)
+                    model.historyLayout = updated
+                }
+            }
+        )
     }
 
     private func commitRow(
         _ row: CommitGraphRow,
-        commitColWidth: CGFloat,
-        authorColWidth: CGFloat,
-        dateColWidth: CGFloat
+        columns: ResolvedHistoryColumnWidths
     ) -> some View {
         let isBase = model.isComparingTwoCommits && model.comparedCommitBase?.hash == row.commit.hash
         let isTarget = model.isComparingTwoCommits && model.comparedCommitTarget?.hash == row.commit.hash
@@ -288,9 +456,15 @@ struct HistoryView: View {
             accentColor: rowAccent
         ) {
             HStack(spacing: 0) {
-            HistoryGraphCell(model: model, row: row, spacing: laneSpacing)
-            .frame(width: graphColumnWidth, height: rowHeight)
-            .padding(.leading, 12)
+            HistoryGraphCell(
+                model: model,
+                row: row,
+                spacing: HistoryTableColumnLayout.laneSpacing,
+                scrollState: graphScrollState
+            )
+            .frame(width: columns.graph, height: rowHeight)
+            .clipped()
+            .padding(.leading, HistoryTableColumnLayout.leadingPadding)
 
             // Refs + Subject
             HStack(spacing: 5) {
@@ -315,25 +489,36 @@ struct HistoryView: View {
                     .lineLimit(1)
                 Spacer(minLength: 8)
             }
+            .padding(.leading, 8)
+            .padding(.trailing, 8)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             Text(row.commit.shortHash)
                 .font(.system(size: metrics.detail(11), design: .monospaced))
                 .foregroundStyle(.secondary)
-                .frame(width: commitColWidth, alignment: .leading)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .frame(width: columns.commit, alignment: .leading)
 
             Text(row.commit.authorName)
                 .font(.system(size: metrics.detail(11.5)))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: authorColWidth, alignment: .leading)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .frame(width: columns.author, alignment: .leading)
 
             Text(model.relativeDate(for: row.commit))
                 .font(.system(size: metrics.detail(11)))
                 .foregroundStyle(.tertiary)
                 .lineLimit(1)
-                .frame(width: dateColWidth, alignment: .trailing)
-                .padding(.trailing, 14)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .frame(width: columns.date, alignment: .trailing)
+                .padding(.trailing, HistoryTableColumnLayout.trailingPadding)
         }
         }
         .frame(height: rowHeight)
@@ -478,30 +663,17 @@ struct HistoryView: View {
     }
 
     private func uncommittedTopRow(
-        commitColWidth: CGFloat,
-        authorColWidth: CGFloat,
-        dateColWidth: CGFloat
+        columns: ResolvedHistoryColumnWidths
     ) -> some View {
         let isSelected = model.isSelectingUncommittedInHistory
         let stagedCount = model.stagedFiles.count
         let unstagedCount = model.unstagedFiles.count
 
         return HStack(spacing: 0) {
-            Canvas { context, size in
-                let midY = size.height / 2
-                let cx: CGFloat = 10
-                var line = Path()
-                line.move(to: CGPoint(x: cx, y: midY))
-                line.addLine(to: CGPoint(x: cx, y: size.height))
-                context.stroke(line, with: .color(Color(hex: 0xF06A4E).opacity(0.65)), style: StrokeStyle(lineWidth: 2, dash: [3, 2]))
-
-                let r: CGFloat = 4.6
-                let dotRect = CGRect(x: cx - r, y: midY - r, width: r * 2, height: r * 2)
-                context.fill(Path(ellipseIn: dotRect), with: .color(scheme == .dark ? Color(hex: 0x161A24) : .white))
-                context.stroke(Path(ellipseIn: dotRect), with: .color(Color(hex: 0xF06A4E)), style: StrokeStyle(lineWidth: 1.8, dash: [2.5, 1.8]))
-            }
-            .frame(width: graphColumnWidth, height: rowHeight + 2)
-            .padding(.leading, 12)
+            HistoryUncommittedGraphCell(scrollState: graphScrollState)
+                .frame(width: columns.graph, height: rowHeight + 2)
+                .clipped()
+                .padding(.leading, HistoryTableColumnLayout.leadingPadding)
 
             HStack(spacing: 6) {
                 StatusBadgePill(text: lang.t("工作区", "Workspace"), icon: "pencil.line", tint: Color(hex: 0xF06A4E), filled: true)
@@ -537,25 +709,36 @@ struct HistoryView: View {
                 }
                 Spacer(minLength: 8)
             }
+            .padding(.leading, 8)
+            .padding(.trailing, 8)
             .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
 
             Text("WIP")
                 .font(.system(size: metrics.detail(11), weight: .semibold, design: .monospaced))
                 .foregroundStyle(Color(hex: 0xF06A4E))
-                .frame(width: commitColWidth, alignment: .leading)
+                .lineLimit(1)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .frame(width: columns.commit, alignment: .leading)
 
             Text(lang.t("当前本地", "Local"))
                 .font(.system(size: metrics.detail(11.5)))
                 .foregroundStyle(.secondary)
                 .lineLimit(1)
-                .frame(width: authorColWidth, alignment: .leading)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .padding(.trailing, 6)
+                .frame(width: columns.author, alignment: .leading)
 
             Text(lang.t("实时", "Live"))
                 .font(.system(size: metrics.detail(11), weight: .medium))
                 .foregroundStyle(Color(hex: 0xF06A4E))
                 .lineLimit(1)
-                .frame(width: dateColWidth, alignment: .trailing)
-                .padding(.trailing, 14)
+                .truncationMode(.tail)
+                .padding(.leading, 8)
+                .frame(width: columns.date, alignment: .trailing)
+                .padding(.trailing, HistoryTableColumnLayout.trailingPadding)
         }
         .frame(height: rowHeight + 2)
         .background(isSelected ? Color(hex: 0xF06A4E).opacity(scheme == .dark ? 0.20 : 0.12) : Color(hex: 0xF06A4E).opacity(scheme == .dark ? 0.08 : 0.04))
