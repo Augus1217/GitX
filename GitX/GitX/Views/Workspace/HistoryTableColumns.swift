@@ -303,7 +303,8 @@ struct HistoryColumnResizeHandle: View {
     @Environment(\.appLanguage) private var lang
     @State private var isHovering = false
     @State private var isDragging = false
-    @State private var isCursorPushed = false
+    @State private var didDrag = false
+    @State private var pressWasDoubleClick = false
 
     var body: some View {
         let pillWidth: CGFloat = isDragging ? 2.5 : (isHovering ? 2 : 1)
@@ -330,48 +331,46 @@ struct HistoryColumnResizeHandle: View {
                 .animation(.spring(response: 0.2, dampingFraction: 0.8), value: isHovering)
                 .animation(.spring(response: 0.16, dampingFraction: 0.82), value: isDragging)
         }
-        .frame(width: 10)
+        .frame(width: 12)
         .frame(maxHeight: .infinity)
         .contentShape(Rectangle())
+        .pointerStyle(.columnResize)
         .help(column.helpText(in: lang))
         .onHover { hovering in
             isHovering = hovering
-            syncCursor()
-        }
-        .onTapGesture(count: 2) {
-            onDoubleClick()
         }
         .gesture(
-            DragGesture(minimumDistance: 1, coordinateSpace: .named(coordinateSpaceName))
+            DragGesture(minimumDistance: 0, coordinateSpace: .named(coordinateSpaceName))
                 .onChanged { value in
-                    if !isDragging {
+                    if !didDrag {
+                        if !pressWasDoubleClick && (NSApp.currentEvent?.clickCount ?? 1) >= 2 {
+                            pressWasDoubleClick = true
+                        }
+                        guard abs(value.translation.width) >= 1 else { return }
+                        didDrag = true
                         isDragging = true
-                        syncCursor()
                     }
                     NSCursor.resizeLeftRight.set()
                     onDragChanged(value.translation.width)
                 }
                 .onEnded { _ in
+                    let wasDragging = didDrag
+                    let wasDoubleClick = pressWasDoubleClick || (NSApp.currentEvent?.clickCount ?? 1) >= 2
+                    didDrag = false
+                    pressWasDoubleClick = false
                     isDragging = false
-                    onDragEnded()
-                    syncCursor()
+                    if wasDragging {
+                        onDragEnded()
+                    } else if wasDoubleClick {
+                        onDoubleClick()
+                    }
                 }
         )
         .onDisappear {
             isHovering = false
             isDragging = false
-            syncCursor()
-        }
-    }
-
-    private func syncCursor() {
-        let shouldShow = isHovering || isDragging
-        if shouldShow && !isCursorPushed {
-            isCursorPushed = true
-            NSCursor.resizeLeftRight.push()
-        } else if !shouldShow && isCursorPushed {
-            isCursorPushed = false
-            NSCursor.pop()
+            didDrag = false
+            pressWasDoubleClick = false
         }
     }
 }

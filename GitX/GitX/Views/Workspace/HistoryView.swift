@@ -168,16 +168,6 @@ struct HistoryView: View {
                                 .truncationMode(.tail)
                                 .padding(.trailing, 6)
                                 .frame(width: columns.graph, alignment: .leading)
-                                .overlay(alignment: .trailing) {
-                                    columnResizeHandle(
-                                        for: .graph,
-                                        columns: columns,
-                                        cardWidth: cardWidth,
-                                        isCompact: isCompact,
-                                        accentColor: accentColor
-                                    )
-                                    .offset(x: 5)
-                                }
                                 .padding(.leading, HistoryTableColumnLayout.leadingPadding)
 
                             Text(lang.t("描述与分支", "Description & Refs"))
@@ -193,16 +183,6 @@ struct HistoryView: View {
                                 .padding(.leading, 8)
                                 .padding(.trailing, 6)
                                 .frame(width: columns.commit, alignment: .leading)
-                                .overlay(alignment: .leading) {
-                                    columnResizeHandle(
-                                        for: .commit,
-                                        columns: columns,
-                                        cardWidth: cardWidth,
-                                        isCompact: isCompact,
-                                        accentColor: accentColor
-                                    )
-                                    .offset(x: -5)
-                                }
 
                             Text(lang.t("作者", "Author"))
                                 .lineLimit(1)
@@ -210,38 +190,38 @@ struct HistoryView: View {
                                 .padding(.leading, 8)
                                 .padding(.trailing, 6)
                                 .frame(width: columns.author, alignment: .leading)
-                                .overlay(alignment: .leading) {
-                                    columnResizeHandle(
-                                        for: .author,
-                                        columns: columns,
-                                        cardWidth: cardWidth,
-                                        isCompact: isCompact,
-                                        accentColor: accentColor
-                                    )
-                                    .offset(x: -5)
-                                }
 
                             Text(lang.t("时间", "Date"))
                                 .lineLimit(1)
                                 .truncationMode(.tail)
                                 .padding(.leading, 8)
                                 .frame(width: columns.date, alignment: .trailing)
-                                .overlay(alignment: .leading) {
-                                    columnResizeHandle(
-                                        for: .date,
-                                        columns: columns,
-                                        cardWidth: cardWidth,
-                                        isCompact: isCompact,
-                                        accentColor: accentColor
-                                    )
-                                    .offset(x: -5)
-                                }
                                 .padding(.trailing, HistoryTableColumnLayout.trailingPadding)
                         }
                         .font(.system(size: metrics.detail(11), weight: .semibold))
                         .foregroundStyle(.secondary)
                         .padding(.vertical, metrics.row(6))
                         .background(GitXTheme.subtleFill(scheme: scheme).opacity(0.65))
+                        .overlay(alignment: .leading) {
+                            ZStack(alignment: .leading) {
+                                ForEach(HistoryTableColumn.allCases, id: \.self) { column in
+                                    let handleX = HistoryTableColumnLayout.guideX(
+                                        for: column,
+                                        resolved: columns,
+                                        cardWidth: cardWidth
+                                    )
+                                    columnResizeHandle(
+                                        for: column,
+                                        columns: columns,
+                                        cardWidth: cardWidth,
+                                        isCompact: isCompact,
+                                        accentColor: accentColor
+                                    )
+                                    .offset(x: handleX - 6)
+                                }
+                            }
+                            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .leading)
+                        }
                         .coordinateSpace(name: headerCoordinateSpaceId)
 
                         GlassHairlineDivider()
