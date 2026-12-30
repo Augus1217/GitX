@@ -22,6 +22,15 @@ public sealed record BranchTreeRow(string Id, string Title, int Depth, BranchTre
 
 public static class BranchTree
 {
+    // Limit after expanding folders so both the switcher buttons and navigation use the same rows.
+    public static (BranchTreeRow[] Rows, int Hidden) SwitcherSection(
+        IReadOnlyList<BranchRef> branches, IReadOnlyDictionary<string, bool> expansion, bool grouped)
+    {
+        const int limit = 250;
+        var rows = BuildRows(branches, expansion, grouped);
+        return rows.Length <= limit ? (rows, 0) : (rows[..limit], rows.Length - limit);
+    }
+
     // Flatten only expanded directories so menu navigation follows the visible rows.
     public static BranchTreeRow[] BuildRows(
         IReadOnlyList<BranchRef> branches,
