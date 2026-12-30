@@ -186,6 +186,85 @@ internal static class BranchChecks
                 $"subsequent PreparePull matches tracking state (track={track})");
         }
 
+        // A non-pruning fetch leaves local refs for deleted heads and manually fetched PRs.
+        var refreshRepo = await MakeTempRepo(root, "pull-refresh", git);
+        Task RefreshGit(params string[] args) => git(["-C", refreshRepo.Root, .. args]);
+        await RefreshGit("init", "--bare", "-q", "-b", "release", "remote.git");
+        await RefreshGit("remote", "add", "team/fork", "remote.git");
+        await RefreshGit("push", "-q", "remote.git", "HEAD:refs/heads/main", "HEAD:refs/heads/feature/live");
+        await refreshRepo.FetchBranches("team/fork", default);
+        await RefreshGit("--git-dir=remote.git", "update-ref", "-d", "refs/heads/main");
+        await RefreshGit("update-ref", "refs/remotes/team/fork/pr/14", "HEAD");
+        await RefreshGit("push", "-q", "remote.git", "HEAD:refs/tags/main");
+        var sources = new PullSources();
+        var refreshChoice = (await refreshRepo.PreparePull(false))!;
+        Task<BranchRef[]> RefreshSources() => sources.Load(refreshRepo, refreshChoice, default, "team/fork");
+        var refreshed = await RefreshSources();
+        check(refreshed is [{ Remote: "team/fork", Name: "feature/live" }],
+            "pull refresh offers only live remote heads, even with a same-name tag");
+        var retained = (await refreshRepo.Branches(default)).Tracking;
+        check(retained.Any(b => b.Name == "pr/14") && retained.Any(b => b.Name == "main"),
+            "pull refresh leaves local tracking refs and manually fetched PRs intact");
+        var reopened = await Repository.Open(refreshRepo.Root, default);
+        var reopenedChoice = (await reopened.PreparePull(true))!;
+        check(await sources.Load(reopened, reopenedChoice, default) is [{ Name: "feature/live" }],
+            "reopening pull for the same repository keeps deleted heads and manual PR refs out of the picker");
+        await RefreshGit("push", "-q", "remote.git", "HEAD:refs/heads/main");
+        check((await RefreshSources()).Any(b => b.Name == "main")
+              && (await sources.Load(reopened, reopenedChoice, default)).Any(b => b.Name == "main"),
+            "refresh restores a recreated branch even at its former tip");
+        await RefreshGit("--git-dir=remote.git", "update-ref", "-d", "refs/heads/main");
+        await RefreshGit("--git-dir=remote.git", "update-ref", "-d", "refs/heads/feature/live");
+        check((await RefreshSources()).Length == 0,
+            "a standard fetch excludes the last deleted head even when a tag remains");
+
+        await RefreshGit("config", "--add", "remote.team/fork.fetch", "+refs/pull/*/head:refs/remotes/team/fork/pr/*");
+        await RefreshGit("push", "-q", "remote.git", "HEAD:refs/pull/15/head", "HEAD:refs/heads/feature/live");
+        var custom = await RefreshSources();
+        check(custom is [{ Name: "feature/live" }] && (await refreshRepo.Branches(default)).Tracking.Any(b => b.Name == "pr/15"),
+            "custom PR mappings are fetched but are not pullable branch heads");
+        await RefreshGit("--git-dir=remote.git", "update-ref", "-d", "refs/heads/feature/live");
+        check((await RefreshSources()).Length == 0,
+            "an empty remote leaves no pull source after refresh");
+        check((await sources.Load(reopened, reopenedChoice, default)).Length == 0,
+            "reopening an empty remote does not resurrect the last source");
+        var otherRepo = await MakeTempRepo(root, "other-pull-refresh", git);
+        await git(["-C", otherRepo.Root, "remote", "add", "team/fork", "remote.git"]);
+        await git(["-C", otherRepo.Root, "fetch", "-q", refreshRepo.Root, "HEAD:refs/remotes/team/fork/main"]);
+        var otherChoice = (await otherRepo.PreparePull(false))!;
+        check(await sources.Load(otherRepo, otherChoice, default) is [{ Name: "main" }],
+            "a missing head does not hide an identical ref in another repository");
+
+        await RefreshGit("remote", "set-url", "--push", "team/fork", "missing.git");
+        var unavailable = (await refreshRepo.PreparePull(false))!;
+        check(await Rejects<IOException>(() => sources.Publish(refreshRepo, unavailable, "team/fork", default))
+              && (await sources.Load(refreshRepo, unavailable, default)).Length == 0,
+            "failed publish does not release cached exclusions");
+        await RefreshGit("config", "--unset", "remote.team/fork.pushurl");
+        await sources.Publish(refreshRepo, refreshChoice, "team/fork", default);
+        await RefreshGit("switch", "-q", "-c", "another", "--no-track");
+        var another = (await refreshRepo.PreparePull(false))!;
+        check(await sources.Load(refreshRepo, another, default) is [{ Name: "main" }],
+            "publishing at the same tip restores only that source for the next untracked branch");
+        await RefreshGit("--git-dir=remote.git", "update-ref", "-d", "refs/heads/main");
+        await sources.Load(refreshRepo, another, default, "team/fork");
+        await RefreshGit("switch", "-q", "main");
+        await RefreshGit("branch", "--unset-upstream");
+        await RefreshGit("remote", "add", "second", "remote.git");
+        await RefreshGit("update-ref", "refs/remotes/second/main", "HEAD");
+        var both = (await refreshRepo.PreparePull(false))!;
+        var candidates = await sources.Load(refreshRepo, both, default);
+        check(candidates is [{ Remote: "second", Name: "main" }] && both.PreferredRemote(candidates) == "second",
+            "cached exclusions do not affect other remotes or select a stale default");
+        await RefreshGit("commit", "--allow-empty", "-qm", "new tip");
+        await RefreshGit("update-ref", "refs/remotes/team/fork/main", "HEAD");
+        check((await sources.Load(refreshRepo, both, default)).Any(b => b.Remote == "team/fork" && b.Name == "main"),
+            "a new tracking tip is not hidden by a previous refresh");
+        await RefreshGit("remote", "set-url", "team/fork", "other.git");
+        var changed = (await refreshRepo.PreparePull(false))!;
+        check((await sources.Load(refreshRepo, changed, default)).Any(b => b.Name == "feature/live"),
+            "changing a remote URL invalidates its cached exclusions");
+
         // Case 3: failed pull & branch switch do not alter tracking
         var staleRepo = await MakeTempRepo(root, "pull-stale", git);
         Task StaleGit(params string[] args) => git(["-C", staleRepo.Root, .. args]);

@@ -8,17 +8,18 @@ namespace GitX.Desktop;
 
 public sealed partial class MainWindow
 {
+    private readonly PullSources pullSources = new();
+
     private async Task ChoosePullSourceDialog(BranchPull choice)
     {
         var current = repo!;
         var token = lifetime.Token;
         var dark = IsDark;
-        var catalog = await current.Branches(token);
+        var tracking = await pullSources.Load(current, choice, token);
         var remoteNames = choice.Remotes.Select(r => r.Name).ToArray();
-        string selectedRemote = choice.PreferredRemote(catalog.Tracking);
+        string selectedRemote = choice.PreferredRemote(tracking);
         string? selectedRef = null;
         bool rebase = choice.Rebase;
-        bool track = false;
         bool showPublishConfirm = false;
         bool working = false;
         bool closed = false;
@@ -186,15 +187,13 @@ public sealed partial class MainWindow
             warning,
             progress);
 
-        BranchRef[] sources = [];
         BranchRef[] filtered = [];
         bool syncingPicker = false;
 
         BranchRef? CurrentSelection()
         {
-            if (selectedRef != null)
-                return sources.FirstOrDefault(b => b.FullRef == selectedRef);
-            return sources.FirstOrDefault(b => b.Name == choice.Local.Name);
+            int index = branchPicker.SelectedIndex;
+            return index >= 0 && index < filtered.Length ? filtered[index] : null;
         }
 
         void UpdateMethodControl()
@@ -218,9 +217,9 @@ public sealed partial class MainWindow
 
         void RefreshBranchList()
         {
-            sources = catalog.Tracking.Where(b => b.Remote == selectedRemote).ToArray();
+            var sources = tracking.Where(b => b.Remote == selectedRemote).ToArray();
             var sameName = sources.FirstOrDefault(b => b.Name == choice.Local.Name);
-            var active = CurrentSelection();
+            var preferredRef = selectedRef ?? sameName?.FullRef;
             var query = searchBox.Text.Trim();
             filtered = sources.Where(b =>
                 query.Length == 0
@@ -234,7 +233,7 @@ public sealed partial class MainWindow
                 branchPicker.ItemsSource = filtered
                     .Select(b => $"{b.Name}   {b.Hash[..Math.Min(8, b.Hash.Length)]}  {b.Subject}")
                     .ToArray();
-                branchPicker.SelectedIndex = active == null ? -1 : Array.FindIndex(filtered, b => b.FullRef == active.FullRef);
+                branchPicker.SelectedIndex = Array.FindIndex(filtered, b => b.FullRef == preferredRef);
                 branchPicker.PlaceholderText = filtered.Length == 0
                     ? T("没有匹配结果", "No matches")
                     : T("选择远程分支", "Select remote branch");
@@ -249,7 +248,10 @@ public sealed partial class MainWindow
                 $"Push the current commit to a new branch {target} and set it as upstream.");
             publishConfirmCard.Visibility = showPublishConfirm && sameName == null ? Visibility.Visible : Visibility.Collapsed;
             fetchBtn.IsEnabled = !working && !string.IsNullOrEmpty(selectedRemote);
-            dialog.IsPrimaryButtonEnabled = !working && active != null;
+            bool hasSelection = CurrentSelection() != null;
+            if (!hasSelection) trackToggle.IsOn = false;
+            trackToggle.IsEnabled = hasSelection;
+            dialog.IsPrimaryButtonEnabled = !working && hasSelection;
             UpdateWarning();
         }
 
@@ -307,7 +309,6 @@ public sealed partial class MainWindow
             if (remoteCombo.SelectedItem is not string nextRemote || nextRemote == selectedRemote) return;
             selectedRemote = nextRemote;
             selectedRef = null;
-            track = false;
             trackToggle.IsOn = false;
             showPublishConfirm = false;
             errorMessage = null;
@@ -317,25 +318,20 @@ public sealed partial class MainWindow
         branchPicker.SelectionChanged += (_, _) =>
         {
             if (syncingPicker) return;
-            var picked = branchPicker.SelectedIndex >= 0 && branchPicker.SelectedIndex < filtered.Length
-                ? filtered[branchPicker.SelectedIndex]
-                : null;
-            selectedRef = picked?.FullRef;
-            track = false;
+            selectedRef = CurrentSelection()?.FullRef;
             trackToggle.IsOn = false;
             errorMessage = null;
             RefreshBranchList();
         };
-        trackToggle.Toggled += (_, _) => track = trackToggle.IsOn;
         fetchBtn.Click += async (_, _) =>
         {
             var dest = selectedRemote;
             if (string.IsNullOrEmpty(dest)) return;
             await RunDialogAction(async () =>
             {
-                await current.FetchBranches(dest, token);
-                catalog = await current.Branches(token);
+                // Fetch can update local refs even if reading the resulting choices fails.
                 refresh = true;
+                tracking = await pullSources.Load(current, choice, token, dest);
             }, closeOnSuccess: false);
         };
         publishBtn.Click += (_, _) =>
@@ -351,9 +347,7 @@ public sealed partial class MainWindow
         confirmPublishBtn.Click += async (_, _) =>
         {
             var dest = selectedRemote;
-            await RunDialogAction(
-                () => current.SyncUntrackedBranch(choice, dest, BranchPullAction.ForPublish(), token),
-                closeOnSuccess: true);
+            await RunDialogAction(() => pullSources.Publish(current, choice, dest, token), closeOnSuccess: true);
         };
         dialog.Closing += (_, args) => args.Cancel = working;
         dialog.PrimaryButtonClick += async (_, args) =>
@@ -362,7 +356,7 @@ public sealed partial class MainWindow
             if (working || CurrentSelection() is not { } targetBranch) return;
             var dest = selectedRemote;
             var useRebase = rebase;
-            var shouldTrack = track;
+            var shouldTrack = trackToggle.IsOn;
             await RunDialogAction(
                 () => current.SyncUntrackedBranch(choice, dest, BranchPullAction.ForPull(targetBranch, useRebase, shouldTrack), token),
                 closeOnSuccess: true);

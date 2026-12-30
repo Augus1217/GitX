@@ -81,7 +81,7 @@ public sealed partial class Repository
         // stash -u invokes git clean internally with its own pathspec magic.
         Commands.Run(git, Root, ["--no-pager", .. (args[0] == "stash" ? Array.Empty<string>() : new[] { "--literal-pathspecs" }), "-c", "core.quotePath=false",
             "-c", "i18n.logOutputEncoding=UTF-8", .. args], token, input, allowDifference, limit,
-            network: args[0] is "fetch" or "pull" or "push");
+            network: args[0] is "fetch" or "pull" or "push" or "ls-remote");
 
     private Task<(int ExitCode, string Stdout, string Stderr)> GitResult(string[] args, CancellationToken token,
         string? input = null, int limit = 8_000_000) =>
