@@ -47,6 +47,7 @@ public sealed partial class Repository
             "branch" => ["branch", "--", name, start],
             "switch" => ["switch", "--no-guess", "--", name],
             "detach" => ["switch", "--detach", "refs/remotes/" + name],
+            "detach-commit" => ["switch", "--detach", "--end-of-options", name],
             "merge" => ["merge", "--no-edit", name],
             "delete" => ["branch", "-d", "--", name],
             "tag" => ["tag", "--", name, start],

@@ -323,13 +323,22 @@ public sealed partial class MainWindow
         menu.Items.Add(new MenuFlyoutSeparator());
         Entry(menu, T("基于此提交新建分支…", "New branch from commit…"), () => NewBranchDialog(commit: c.Hash));
         Entry(menu, T("基于此提交新建标签…", "New tag at commit…"), () => CreateRef(T("新建标签", "New tag"), "tag"));
+        Entry(menu, T("查看包含此提交的分支和标签…", "Branches & tags containing commit…"), () => ShowCommitContainingRefsDialogAsync(c));
         Entry(menu, T("基于此提交新建工作树…", "New worktree from commit…"), NewTree);
         menu.Items.Add(new MenuFlyoutSeparator());
+        Entry(menu, T("检出此提交（分离 HEAD）", "Checkout commit (detached HEAD)"), () =>
+            RunWithDetachedHeadGuardAsync(c.ShortHash, c.Hash, () => RunGit(() => repo.Action("detach-commit", c.Hash))));
         void At(string zh, string en, string op) => Entry(menu, T(zh, en), async () =>
         {
             var info = $"{c.ShortHash}  {c.Subject}\n{repo.Root}";
             if (op == "hard") info += T("\n将永久丢弃本地已跟踪的更改。", "\nLocal tracked changes will be permanently lost.");
-            if (await Ask(T(zh, en), Note(info), T(zh, en))) await RunGit(() => repo.Action(op, c.Hash));
+            if (await Ask(T(zh, en), Note(info), T(zh, en)))
+            {
+                if (op is "soft" or "mixed" or "hard")
+                    await RunWithDetachedHeadGuardAsync($"Reset --{op} {c.ShortHash}", c.Hash, () => RunGit(() => repo.Action(op, c.Hash)));
+                else
+                    await RunGit(() => repo.Action(op, c.Hash));
+            }
         });
         At("拣选提交 (Cherry-pick)", "Cherry-pick", "pick");
         At("回退提交 (Revert)", "Revert", "revert");

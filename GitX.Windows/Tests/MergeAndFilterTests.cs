@@ -21,6 +21,9 @@ internal static class MergeAndFilterTests
         TestOverlappingVirtualMergeLayout(check);
         TestBranchMergeFilter(check);
         await TestGitMergeAnalysisEndToEnd(root, bridge, check);
+        await TestCommitContainingRefsUnitAndEndToEnd(root, bridge, check);
+        await TestDetachedHeadLeaveGuardEndToEnd(root, bridge, check);
+        await TestPreCommitRiskUnitAndEndToEnd(root, bridge, check);
     }
 
     private static void TestFilteredCommitAndSettings(string root, Action<bool, string> check)
@@ -484,5 +487,156 @@ internal static class MergeAndFilterTests
         await RunGitOut(remDir, "branch", "-D", "feature");
         check((await Analyze(remRepo, Rec(remHead, remBase, remResult)))?.Method == BranchMergeMethod.Squash,
             "remote-only origin branch still analyzed after local deletion");
+    }
+
+    private static async Task TestCommitContainingRefsUnitAndEndToEnd(string root, string bridge, Action<bool, string> check)
+    {
+        var raw = string.Join("\n",
+            "refs/heads/zeta\0",
+            "refs/heads/feature/login\0",
+            "refs/heads/main\0",
+            "refs/remotes/origin/HEAD\0refs/remotes/origin/main",
+            "refs/remotes/origin/main\0",
+            "refs/tags/v2.0\0",
+            "refs/tags/v1.0\0");
+        var parsed = CommitContainingRefs.Parse("abc1234", raw, currentBranch: "feature/login");
+        check(parsed.LocalBranches.SequenceEqual(["feature/login", "main", "zeta"])
+              && parsed.RemoteBranches.SequenceEqual(["origin/main"])
+              && parsed.Tags.SequenceEqual(["v2.0", "v1.0"]),
+            "CommitContainingRefs.Parse skips symrefs and puts current branch first");
+
+        var dir = Path.Combine(root, ".git", "containing-refs-test");
+        Directory.CreateDirectory(dir);
+        await RunGitOut(dir, "init", "-q", "-b", "main");
+        await RunGitOut(dir, "config", "user.name", "Tester");
+        await RunGitOut(dir, "config", "user.email", "tester@example.invalid");
+        await RunGitOut(dir, "config", "commit.gpgsign", "false");
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "base\n");
+        await RunGitOut(dir, "add", "a.txt");
+        await RunGitOut(dir, "commit", "-m", "base");
+        var fixHash = (await RunGitOut(dir, "rev-parse", "HEAD")).Trim();
+        await File.WriteAllTextAsync(Path.Combine(dir, "b.txt"), "next\n");
+        await RunGitOut(dir, "add", "b.txt");
+        await RunGitOut(dir, "commit", "-m", "next");
+        await RunGitOut(dir, "tag", "v0.1.0");
+        var tipHash = (await RunGitOut(dir, "rev-parse", "HEAD")).Trim();
+        await RunGitOut(dir, "update-ref", "refs/remotes/origin/main", tipHash);
+        await RunGitOut(dir, "symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main");
+
+        var repo = await Repository.Open(dir, default, bridge);
+        var found = await repo.QueryContainingRefsAsync(fixHash, currentBranch: "main");
+        check(found.Succeeded
+              && found.Refs!.LocalBranches.Contains("main")
+              && found.Refs.RemoteBranches.SequenceEqual(["origin/main"])
+              && found.Refs.Tags.Contains("v0.1.0"),
+            "QueryContainingRefsAsync lists local branches, remote branches (excluding symref), and tags");
+
+        await RunGitOut(dir, "checkout", "--detach", fixHash);
+        await File.WriteAllTextAsync(Path.Combine(dir, "orphan.txt"), "x\n");
+        await RunGitOut(dir, "add", "orphan.txt");
+        await RunGitOut(dir, "commit", "-m", "orphan");
+        var orphanHash = (await RunGitOut(dir, "rev-parse", "HEAD")).Trim();
+        var orphan = await repo.QueryContainingRefsAsync(orphanHash);
+        check(orphan.Succeeded && orphan.Refs!.IsEmpty,
+            "QueryContainingRefsAsync returns succeeded empty result for orphan commit");
+
+        var missing = await repo.QueryContainingRefsAsync("deadbeefdeadbeefdeadbeefdeadbeefdeadbeef");
+        check(!missing.Succeeded && !string.IsNullOrWhiteSpace(missing.Error),
+            "QueryContainingRefsAsync reports failure for missing commit");
+    }
+
+    private static async Task TestDetachedHeadLeaveGuardEndToEnd(string root, string bridge, Action<bool, string> check)
+    {
+        var dir = Path.Combine(root, ".git", "detached-guard-test");
+        Directory.CreateDirectory(dir);
+        await RunGitOut(dir, "init", "-q", "-b", "main");
+        await RunGitOut(dir, "config", "user.name", "Tester");
+        await RunGitOut(dir, "config", "user.email", "tester@example.invalid");
+        await RunGitOut(dir, "config", "commit.gpgsign", "false");
+        await File.WriteAllTextAsync(Path.Combine(dir, "a.txt"), "base\n");
+        await RunGitOut(dir, "add", "a.txt");
+        await RunGitOut(dir, "commit", "-m", "base");
+        var baseHash = (await RunGitOut(dir, "rev-parse", "HEAD")).Trim();
+        var repo = await Repository.Open(dir, default, bridge);
+
+        check(!(await repo.EvaluateDetachedHeadLeaveAsync("main", "main")).NeedsConfirmation,
+            "attached branch is safe to switch");
+
+        await RunGitOut(dir, "checkout", "--detach", baseHash);
+        check(!(await repo.EvaluateDetachedHeadLeaveAsync("main", "main")).NeedsConfirmation,
+            "detached commit contained by branch is safe to switch");
+
+        await File.WriteAllTextAsync(Path.Combine(dir, "d.txt"), "detached\n");
+        await RunGitOut(dir, "add", "d.txt");
+        await RunGitOut(dir, "commit", "-m", "detached work");
+        var orphanHash = (await RunGitOut(dir, "rev-parse", "HEAD")).Trim();
+
+        check(!(await repo.EvaluateDetachedHeadLeaveAsync("same", orphanHash)).NeedsConfirmation,
+            "staying on same detached commit is safe");
+
+        var eval = await repo.EvaluateDetachedHeadLeaveAsync("main", "main");
+        check(eval.Status == DetachedHeadLeaveStatus.OrphanedCommit && eval.HeadOid == orphanHash,
+            "unreferenced detached commit requires confirmation");
+
+        await repo.SaveDetachedCommitAsBranchAsync("saved-orphan", orphanHash, checkout: false);
+        var savedTip = (await RunGitOut(dir, "rev-parse", "refs/heads/saved-orphan")).Trim();
+        check(savedTip == orphanHash, "SaveDetachedCommitAsBranchAsync points branch to original commit");
+        check(!(await repo.EvaluateDetachedHeadLeaveAsync("main", "main")).NeedsConfirmation,
+            "detached commit becomes safe after saving branch");
+    }
+
+    private static async Task TestPreCommitRiskUnitAndEndToEnd(string root, string bridge, Action<bool, string> check)
+    {
+        var pathRisks = PreCommitRiskAnalyzer.CheckIncompatiblePaths(
+            ["normal.txt", "bad:file?.txt", "CON.txt", "trail.", "Foo.txt"],
+            ["foo.txt"]);
+        check(pathRisks.Any(r => r.Path == "bad:file?.txt" && r.Reasons.Any(x => x.Kind == IncompatiblePathKind.InvalidCharacter))
+              && pathRisks.Any(r => r.Path == "CON.txt" && r.Reasons.Any(x => x.Kind == IncompatiblePathKind.ReservedWindowsName))
+              && pathRisks.Any(r => r.Path == "trail." && r.Reasons.Any(x => x.Kind == IncompatiblePathKind.TrailingSpaceOrDot))
+              && pathRisks.Any(r => r.Path == "Foo.txt" && r.Reasons.Any(x => x.Kind == IncompatiblePathKind.CaseCollision))
+              && pathRisks.All(r => r.Path != "normal.txt"),
+            "PreCommitRiskAnalyzer catches incompatible filenames and case collisions");
+
+        check(PreCommitRiskAnalyzer.ContainsCRLFText("a\r\nb\r\n"u8)
+              && !PreCommitRiskAnalyzer.ContainsCRLFText("a\nb\n"u8)
+              && !PreCommitRiskAnalyzer.ContainsCRLFText([0x61, 0x00, 0x0D, 0x0A, 0x62]),
+            "PreCommitRiskAnalyzer detects CRLF text while ignoring LF and binary data");
+
+        var stateDir = Path.Combine(root, ".git", "settings-precommit-risk");
+        Directory.CreateDirectory(stateDir);
+        var legacyPath = Path.Combine(stateDir, "legacy.json");
+        File.WriteAllText(legacyPath, "{}");
+        var legacy = WorkspaceState.Load(legacyPath);
+        check(legacy.ConfirmPreCommitRisks, "legacy workspace.json defaults ConfirmPreCommitRisks to true");
+        legacy.ConfirmPreCommitRisks = false;
+        var savedPath = Path.Combine(stateDir, "saved.json");
+        legacy.Save(savedPath);
+        check(!WorkspaceState.Load(savedPath).ConfirmPreCommitRisks,
+            "workspace.json round-trips ConfirmPreCommitRisks");
+
+        var dir = Path.Combine(root, ".git", "precommit-risk-e2e");
+        Directory.CreateDirectory(dir);
+        await RunGitOut(dir, "init", "-q", "-b", "main");
+        await RunGitOut(dir, "config", "user.name", "Tester");
+        await RunGitOut(dir, "config", "user.email", "tester@example.invalid");
+        await RunGitOut(dir, "config", "commit.gpgsign", "false");
+        await RunGitOut(dir, "config", "core.autocrlf", "false");
+        await File.WriteAllTextAsync(Path.Combine(dir, "tracked.txt"), "small\n");
+        await File.WriteAllTextAsync(Path.Combine(dir, "crlf.txt"), "l1\r\nl2\r\n");
+        await RunGitOut(dir, "add", "tracked.txt", "crlf.txt");
+        await File.WriteAllTextAsync(Path.Combine(dir, "tracked.txt"), new string('x', 2048) + "\r\n");
+
+        var repo = await Repository.Open(dir, default, bridge);
+        var snap = await repo.Status(default);
+        var stagingReport = await repo.InspectPreCommitRisksAsync(
+            snap.Changes.Where(c => c.Staged), "staging", snap, largeFileThresholdBytes: 1024);
+        check(stagingReport.LargeFiles.Length == 0 && stagingReport.CrlfFiles.Select(f => f.Path).SequenceEqual(["crlf.txt"]),
+            "staging pre-commit inspection checks index blobs instead of unstaged edits");
+
+        var clReport = await repo.InspectPreCommitRisksAsync(
+            snap.Changes, "changelists", snap, largeFileThresholdBytes: 1024);
+        check(clReport.LargeFiles.Select(f => f.Path).SequenceEqual(["tracked.txt"])
+              && clReport.CrlfFiles.Select(f => f.Path).ToHashSet().SetEquals(["tracked.txt", "crlf.txt"]),
+            "changelists pre-commit inspection checks working tree sizes and CRLF");
     }
 }

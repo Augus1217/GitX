@@ -156,7 +156,15 @@ public sealed partial class MainWindow
                     var nameBox = new TextBox { Header = T("新分支名称", "Recovery Branch Name"), Text = $"recover/{target.ShortHash}", FontFamily = GitXPalette.MonoFont };
                     var checkoutToggle = new ToggleSwitch { IsOn = true, Header = T("创建后立即切换", "Checkout after creating") };
                     if (await Ask(T("创建恢复分支", "Create Recovery Branch"), Form(nameBox, checkoutToggle), T("创建", "Create")))
-                        await RunGit(() => currentRepo.RecoverCommitAsBranchAsync(nameBox.Text, target.Hash, checkoutToggle.IsOn));
+                    {
+                        var targetName = nameBox.Text;
+                        bool doCheckout = checkoutToggle.IsOn;
+                        if (doCheckout)
+                            await RunWithDetachedHeadGuardAsync(targetName, target.Hash,
+                                () => RunGit(() => currentRepo.RecoverCommitAsBranchAsync(targetName, target.Hash, true)));
+                        else
+                            await RunGit(() => currentRepo.RecoverCommitAsBranchAsync(targetName, target.Hash, false));
+                    }
                 };
                 dialog.Hide();
             };

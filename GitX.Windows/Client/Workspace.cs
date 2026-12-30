@@ -84,6 +84,7 @@ public sealed class WorkspaceState
     public bool CheckUpdates { get; set; } = true;
     public bool AutoRefresh { get; set; } = true;
     public bool ConfirmFilteredCommit { get; set; } = true;
+    public bool ConfirmPreCommitRisks { get; set; } = true;
     public bool ShowGlobalOverview { get; set; } = true;
     public bool ShowGlobalStats { get; set; } = true;
     public bool ShowRepoTabBar { get; set; } = true;
@@ -362,6 +363,7 @@ public sealed class WorkspaceState
             CheckUpdates = CheckUpdates,
             AutoRefresh = AutoRefresh,
             ConfirmFilteredCommit = ConfirmFilteredCommit,
+            ConfirmPreCommitRisks = ConfirmPreCommitRisks,
             ShowGlobalOverview = ShowGlobalOverview,
             ShowGlobalStats = ShowGlobalStats,
             ShowRepoTabBar = ShowRepoTabBar,

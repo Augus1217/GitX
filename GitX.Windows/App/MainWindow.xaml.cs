@@ -1089,6 +1089,9 @@ public sealed partial class MainWindow : Window
                 ? T("当前筛选无匹配提交", "No matching commits")
                 : T("选择一条提交查看详情", "Select a commit");
             CommitDetailMeta.Text = "";
+            containingRefsCts?.Cancel();
+            CommitContainingRefsBar.Children.Clear();
+            CommitContainingRefsBar.Visibility = Visibility.Collapsed;
             CommitTabChangedBtn.Content = T("本次变更", "Changed");
             CommitDiffTitle.Text = T("差异预览", "Diff");
             CommitDiffHint.Text = filtered
@@ -1103,6 +1106,7 @@ public sealed partial class MainWindow : Window
             ? DateTimeOffset.FromUnixTimeSeconds(commit.Timestamp).ToLocalTime().ToString("yyyy-MM-dd HH:mm") : "";
         CommitDetailMeta.Text = $"{commit.ShortHash}   {commit.Author}   {dt}";
         UpdateBackToSplitVisibility();
+        _ = UpdateCommitContainingRefsBarAsync(commit);
         await LoadCommitFilesList();
     }
 
@@ -1480,22 +1484,54 @@ public sealed partial class MainWindow : Window
         {
             bool amend = AmendCheck.IsChecked == true && !snapshot.Unborn;
             bool pushAfter = CommitPushCheck.IsChecked == true;
-            var filteredReview = CurrentStagedFilteredCommitReview(amend, pushAfter);
+            var stagedFiles = snapshot.Changes.Where(c => c.Staged && !c.Conflict).ToArray();
             var filterSnapshot = Filter.Text;
+            var filteredReview = CurrentStagedFilteredCommitReview(amend, pushAfter);
+            var risks = State.ConfirmPreCommitRisks
+                ? await repo.InspectPreCommitRisksAsync(stagedFiles, "staging", snapshot, token: lifetime.Token)
+                : PreCommitRiskReport.Empty;
             var commitSnapshot = snapshot;
-            if (filteredReview != null && State.ConfirmFilteredCommit)
+
+            bool needConfirmSheet = (State.ConfirmFilteredCommit && filteredReview != null)
+                || (State.ConfirmPreCommitRisks && !risks.IsEmpty);
+            if (needConfirmSheet)
             {
-                var decision = await ConfirmFilteredCommitDialogAsync(filteredReview);
+                var combinedReview = new FilteredCommitReview(
+                    stagedFiles,
+                    filteredReview?.HiddenPaths ?? [],
+                    changesViewMode,
+                    snapshot.Branch,
+                    snapshot.Head,
+                    amend,
+                    pushAfter,
+                    snapshot.IsDetachedHead,
+                    risks);
+                var decision = await ConfirmFilteredCommitDialogAsync(combinedReview);
                 if (decision == FilteredCommitDecision.ShowAll)
                 {
                     ShowAllCommitFiles();
                     return;
                 }
+                if (decision == FilteredCommitDecision.CreateBranchFirst)
+                {
+                    await NewBranchDialog();
+                    return;
+                }
                 if (decision != FilteredCommitDecision.Commit) return;
 
                 var liveStatus = await repo.Status(lifetime.Token);
-                var liveReview = EvaluateStagedFilteredCommitReview(liveStatus, filterSnapshot, amend, pushAfter);
-                if (liveReview == null || !filteredReview.ScopeMatches(liveReview))
+                var liveStaged = liveStatus.Changes.Where(c => c.Staged && !c.Conflict).ToArray();
+                var liveHidden = EvaluateStagedFilteredCommitReview(liveStatus, filterSnapshot, amend, pushAfter)?.HiddenPaths ?? [];
+                var liveReview = new FilteredCommitReview(
+                    liveStaged,
+                    liveHidden,
+                    changesViewMode,
+                    liveStatus.Branch,
+                    liveStatus.Head,
+                    amend,
+                    pushAfter,
+                    liveStatus.IsDetachedHead);
+                if (!combinedReview.ScopeMatches(liveReview))
                 {
                     await Load(repo);
                     Notice.Text = T("待提交的文件范围已变化，请重新检查后再提交。",
