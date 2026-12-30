@@ -335,6 +335,7 @@ final class RepositoryWorkspaceModel {
     var worktreeStartPoint: String? = nil
     var worktreePresetBranch: GitBranch? = nil
     var pendingRemoveWorktree: GitWorktree? = nil
+    var pendingForceDeleteBranch: String?
     var pendingLockWorktree: GitWorktree? = nil
     var activeFileInspector: FileInspectorRequest? = nil
     var activeCompareRequest: CompareRequest? = nil
@@ -3369,7 +3370,15 @@ final class RepositoryWorkspaceModel {
     }
 
     func deleteBranch(_ name: String, force: Bool = false) async {
-        await performAction(L10n.t("删除分支 \(name)", "Delete branch \(name)")) {
+        await performAction(L10n.t("删除分支 \(name)", "Delete branch \(name)"), onFailure: { error in
+            if !force, case let GitError.commandFailed(_, _, stderr) = error,
+               stderr.contains("branch '\(name)' is not fully merged") {
+                self.pendingForceDeleteBranch = name
+                return
+            }
+            self.errorMessage = error.localizedDescription
+            self.appStore?.showToast(error.localizedDescription, isError: true)
+        }) {
             try await GitService.deleteBranch(at: self.repository.path, name: name, force: force)
             await self.loadBranchesAndMeta(force: true)
             if self.historyLoadedOnce { await self.loadHistory(reset: true) }
