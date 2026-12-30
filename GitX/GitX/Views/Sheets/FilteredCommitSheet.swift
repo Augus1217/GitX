@@ -3,6 +3,7 @@ import SwiftUI
 struct FileScopeReviewItem: Identifiable {
     let id: String
     let path: String
+    var detail: String? = nil
     var badge: String? = nil
     var systemIcon: String? = nil
     var tint: Color = .secondary
@@ -11,11 +12,12 @@ struct FileScopeReviewItem: Identifiable {
 struct FileScopeReviewSection: Identifiable {
     let id: String
     var title: String? = nil
+    var advice: String? = nil
     var tint: Color = .secondary
     let items: [FileScopeReviewItem]
 }
 
-/// Shared review dialog shell used by Filtered Commit Review (P0-A-01) and Stage Tracked Only (P0-A-03).
+/// Shared review dialog shell used by Filtered Commit Review (P0-A-01), Pre-Commit Risks (P1-A-03), and Stage Tracked Only (P0-A-03).
 struct FileScopeReviewSheet: View {
     let title: String
     let subtitle: String
@@ -24,6 +26,8 @@ struct FileScopeReviewSheet: View {
     let accentIndex: Int
     let sections: [FileScopeReviewSection]
     var warningBanner: String? = nil
+    var warningActionTitle: String? = nil
+    var onWarningAction: (() -> Void)? = nil
     var emptyMessage: String? = nil
     let cancelTitle: String
     var secondaryTitle: String? = nil
@@ -56,6 +60,11 @@ struct FileScopeReviewSheet: View {
                         Text(warningBanner)
                             .fixedSize(horizontal: false, vertical: true)
                         Spacer(minLength: 0)
+                        if let warningActionTitle, let onWarningAction {
+                            Button(warningActionTitle, action: onWarningAction)
+                                .buttonStyle(.link)
+                                .fixedSize()
+                        }
                     }
                     .font(.system(size: 11.5, weight: .medium))
                     .padding(.horizontal, 10)
@@ -75,19 +84,27 @@ struct FileScopeReviewSheet: View {
                             ForEach(sections) { section in
                                 VStack(alignment: .leading, spacing: 6) {
                                     if let sectionTitle = section.title {
-                                        HStack(spacing: 6) {
-                                            Circle()
-                                                .fill(section.tint)
-                                                .frame(width: 6, height: 6)
-                                            Text(sectionTitle)
-                                                .font(.system(size: 11, weight: .semibold))
-                                                .foregroundStyle(section.tint)
-                                            Text("\(section.items.count)")
-                                                .font(.system(size: 10, weight: .bold, design: .rounded))
-                                                .foregroundStyle(section.tint)
-                                                .padding(.horizontal, 5)
-                                                .padding(.vertical, 1)
-                                                .background(section.tint.opacity(0.14), in: Capsule())
+                                        VStack(alignment: .leading, spacing: 2) {
+                                            HStack(spacing: 6) {
+                                                Circle()
+                                                    .fill(section.tint)
+                                                    .frame(width: 6, height: 6)
+                                                Text(sectionTitle)
+                                                    .font(.system(size: 11, weight: .semibold))
+                                                    .foregroundStyle(section.tint)
+                                                Text("\(section.items.count)")
+                                                    .font(.system(size: 10, weight: .bold, design: .rounded))
+                                                    .foregroundStyle(section.tint)
+                                                    .padding(.horizontal, 5)
+                                                    .padding(.vertical, 1)
+                                                    .background(section.tint.opacity(0.14), in: Capsule())
+                                            }
+                                            if let advice = section.advice, !advice.isEmpty {
+                                                Text(advice)
+                                                    .font(.system(size: 10.5))
+                                                    .foregroundStyle(.secondary)
+                                                    .fixedSize(horizontal: false, vertical: true)
+                                            }
                                         }
                                     }
 
@@ -100,16 +117,23 @@ struct FileScopeReviewSheet: View {
                                                     .frame(width: 16, alignment: .center)
                                             } else if let badge = item.badge {
                                                 Text(badge)
-                                                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                                                    .font(.system(size: badge.count > 2 ? 8.5 : 10, weight: .bold, design: .monospaced))
                                                     .foregroundStyle(item.tint)
-                                                    .frame(width: 16, height: 16)
+                                                    .padding(.horizontal, badge.count > 2 ? 4 : 0)
+                                                    .frame(minWidth: 16, minHeight: 16)
                                                     .background(item.tint.opacity(0.14), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
                                             }
                                             Text(verbatim: item.path)
                                                 .font(.system(size: 12, design: .monospaced))
                                                 .textSelection(.enabled)
                                                 .fixedSize(horizontal: false, vertical: true)
-                                            Spacer(minLength: 0)
+                                            Spacer(minLength: 4)
+                                            if let detail = item.detail, !detail.isEmpty {
+                                                Text(verbatim: detail)
+                                                    .font(.system(size: 10.5, design: .monospaced))
+                                                    .foregroundStyle(.secondary)
+                                                    .lineLimit(1)
+                                            }
                                         }
                                     }
                                 }
@@ -193,32 +217,140 @@ struct FilteredCommitSheet: View {
         return review.push ? lang.t("提交并推送", "Commit & Push") : lang.t("继续提交", "Commit")
     }
 
+    private var sections: [FileScopeReviewSection] {
+        var result: [FileScopeReviewSection] = []
+        let hasRisks = review.hasRisks
+
+        if !review.hiddenPaths.isEmpty {
+            let tint = Color.orange
+            result.append(FileScopeReviewSection(
+                id: "hidden",
+                title: hasRisks ? lang.t("被筛选隐藏的文件", "Hidden by Filter") : nil,
+                tint: tint,
+                items: review.hiddenPaths.map { FileScopeReviewItem(id: "h:\($0)", path: $0) }
+            ))
+        }
+
+        if !review.risks.largeFiles.isEmpty {
+            let tint = Color(hex: 0xEF4444)
+            result.append(FileScopeReviewSection(
+                id: "large",
+                title: lang.t("超大文件", "Large Files"),
+                advice: lang.t("建议移出仓库、加入 .gitignore 或使用 Git LFS。",
+                               "Consider removing from repo, ignoring, or tracking with Git LFS."),
+                tint: tint,
+                items: review.risks.largeFiles.map {
+                    FileScopeReviewItem(
+                        id: "l:\($0.path)",
+                        path: $0.path,
+                        detail: PreCommitRiskAnalyzer.formatByteSize($0.byteSize),
+                        systemIcon: "externaldrive.fill.badge.exclamationmark",
+                        tint: tint
+                    )
+                }
+            ))
+        }
+
+        if !review.risks.crlfFiles.isEmpty {
+            let tint = Color(hex: 0xF59E0B)
+            result.append(FileScopeReviewSection(
+                id: "crlf",
+                title: lang.t("CRLF 换行符", "CRLF Line Endings"),
+                advice: lang.t("建议统一转换为 LF 或通过 .gitattributes 配置换行规则。",
+                               "Consider converting to LF or configuring .gitattributes."),
+                tint: tint,
+                items: review.risks.crlfFiles.map {
+                    FileScopeReviewItem(
+                        id: "e:\($0.path)",
+                        path: $0.path,
+                        badge: "CRLF",
+                        tint: tint
+                    )
+                }
+            ))
+        }
+
+        if !review.risks.incompatiblePaths.isEmpty {
+            let tint = Color(hex: 0xEF4444)
+            result.append(FileScopeReviewSection(
+                id: "incompatible",
+                title: lang.t("跨平台不兼容文件名", "Cross-Platform Incompatible Paths"),
+                advice: lang.t("建议重命名，避免在 Windows/macOS 上检出失败或大小写冲突。",
+                               "Consider renaming to avoid checkout failures or case collisions across OSes."),
+                tint: tint,
+                items: review.risks.incompatiblePaths.map { risk in
+                    FileScopeReviewItem(
+                        id: "i:\(risk.path)",
+                        path: risk.path,
+                        detail: risk.reasons.map { $0.localizedLabel(in: lang) }.joined(separator: " · "),
+                        systemIcon: "exclamationmark.triangle.fill",
+                        tint: tint
+                    )
+                }
+            ))
+        }
+        return result
+    }
+
     var body: some View {
         let count = review.hiddenPaths.count
         let total = review.files.count
-        let section = FileScopeReviewSection(
-            id: "hidden",
-            items: review.hiddenPaths.map { FileScopeReviewItem(id: $0, path: $0) }
-        )
-        FileScopeReviewSheet(
-            title: lang.t("确认提交范围", "Review Commit Scope"),
-            subtitle: lang.t(
+        let builtSections = sections
+        let itemCount = builtSections.reduce(0) { $0 + $1.items.count }
+        let hasHidden = !review.hiddenPaths.isEmpty
+        let hasRisks = review.hasRisks
+
+        let title: String = {
+            if hasHidden && hasRisks {
+                return lang.t("确认提交范围与风险", "Review Commit Scope & Risks")
+            } else if hasRisks {
+                return lang.t("提交前风险检查", "Pre-Commit Risk Check")
+            }
+            return lang.t("确认提交范围", "Review Commit Scope")
+        }()
+
+        let subtitle: String = {
+            if hasHidden && hasRisks {
+                return lang.t(
+                    "本次将提交 \(total) 个文件（\(count) 个被筛选隐藏），并检测到 \(review.risks.totalRiskCount) 项风险。",
+                    "Files to commit: \(total) (\(count) hidden by filter) · \(review.risks.totalRiskCount) risk(s) detected."
+                )
+            } else if hasRisks {
+                return lang.t(
+                    "本次将提交 \(total) 个文件，检测到以下 \(review.risks.totalRiskCount) 项潜在风险，请核对后再提交。",
+                    "Files to commit: \(total). Detected \(review.risks.totalRiskCount) potential risk(s) below."
+                )
+            }
+            return lang.t(
                 "本次将提交 \(total) 个文件，其中以下 \(count) 个被筛选隐藏。",
                 "Files to commit: \(total). Hidden by the current filter: \(count)."
-            ),
+            )
+        }()
+
+        let warningBanner: String? = review.risks.isDetachedHead
+            ? lang.t("当前处于分离 HEAD 状态，提交后如果不创建分支可能会难以找回。",
+                     "You are in detached HEAD state. Create a branch to avoid losing this commit.")
+            : nil
+
+        FileScopeReviewSheet(
+            title: title,
+            subtitle: subtitle,
             symbol: "exclamationmark.triangle.fill",
             badgeAccentIndex: 0,
             accentIndex: model.effectiveAccentIndex,
-            sections: [section],
+            sections: builtSections,
+            warningBanner: warningBanner,
+            warningActionTitle: review.risks.isDetachedHead ? lang.t("先新建分支…", "New Branch First…") : nil,
+            onWarningAction: review.risks.isDetachedHead ? { model.createBranchBeforeCommit() } : nil,
             cancelTitle: lang.t("取消", "Cancel"),
-            secondaryTitle: lang.t("查看全部文件", "Show All Files"),
+            secondaryTitle: hasHidden ? lang.t("查看全部文件", "Show All Files") : nil,
             primaryTitle: actionTitle,
             primaryDisabled: model.isBusy,
             onCancel: { model.pendingFilteredCommit = nil },
-            onSecondary: { model.showAllCommitFiles() },
+            onSecondary: hasHidden ? { model.showAllCommitFiles() } : nil,
             onPrimary: { Task { await model.confirmFilteredCommit(review) } }
         )
-        .frame(width: 480, height: min(450, 225 + CGFloat(count) * 24))
+        .frame(width: 480, height: min(450, max(250, 225 + CGFloat(itemCount) * 24 + CGFloat(hasRisks ? builtSections.count * 30 : 0) + (warningBanner != nil ? 44 : 0))))
     }
 }
 

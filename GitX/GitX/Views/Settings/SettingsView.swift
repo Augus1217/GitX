@@ -451,6 +451,25 @@ struct SettingsView: View {
                 .onChange(of: store.settings.confirmFilteredCommit) { _, _ in
                     store.saveSettings()
                 }
+
+                cardDivider
+
+                Toggle(isOn: $bindableStore.settings.confirmPreCommitRisks) {
+                    VStack(alignment: .leading, spacing: metrics.detailGap(2)) {
+                        Text(lang.t("提交前检查潜在风险", "Check risks before committing"))
+                            .font(.system(size: metrics.body(13), weight: .medium))
+                        Text(lang.t("检查超大文件（≥10 MB）、CRLF 换行、跨平台不兼容文件名与分离 HEAD 状态。",
+                                    "Warns about large files (≥10 MB), CRLF line endings, incompatible filenames, and detached HEAD."))
+                            .font(.system(size: metrics.detail(11)))
+                            .foregroundStyle(.secondary)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .toggleStyle(.switch)
+                .tint(Color(hex: 0x4A8EF7))
+                .onChange(of: store.settings.confirmPreCommitRisks) { _, _ in
+                    store.saveSettings()
+                }
             }
             .glassCard(cornerRadius: 18, padding: 16)
 

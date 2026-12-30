@@ -253,6 +253,8 @@ final class RepositoryWorkspaceModel {
     var historySearchQuery: String = ""
     var isSelectingUncommittedInHistory: Bool = false
     var selectedCommit: GitCommit?
+    var selectedCommitContainingRefs: CommitContainingRefsResult? = nil
+    var isLoadingSelectedCommitContainingRefs: Bool = false
     var selectedCommitFiles: [CommitFileStat] = []
     var selectedCommitFilePath: String?
     var selectedCommitDiffFiles: [DiffFile] = []
@@ -340,6 +342,8 @@ final class RepositoryWorkspaceModel {
     var activeCompareRequest: CompareRequest? = nil
     var pinnedCompareBase: CompareEndpoint? = nil
     var showReflogSheet: Bool = false
+    var activeContainingRefsRequest: CommitContainingRefsRequest? = nil
+    var pendingDetachedHeadLeave: PendingDetachedHeadLeave? = nil
     var activeInteractiveRebaseRequest: InteractiveRebaseRequest? = nil
 
     // Inline two-commit comparison in HistoryView
@@ -375,6 +379,7 @@ final class RepositoryWorkspaceModel {
     private var diffLoadTask: Task<Void, Never>?
     private var conflictLoadTask: Task<Void, Never>?
     private var commitSelectTask: Task<Void, Never>?
+    private var containingRefsTask: Task<Void, Never>?
     private var commitFileDiffTask: Task<Void, Never>?
     private var commitTreeLoadTask: Task<Void, Never>?
     private var treeFilePreviewTask: Task<Void, Never>?
@@ -624,6 +629,7 @@ final class RepositoryWorkspaceModel {
         return FilteredCommitReview(
             files: files, hiddenPaths: hidden, mode: changesViewMode,
             branch: statusSummary.currentBranch, head: statusSummary.lastCommitHash,
+            isDetachedHead: statusSummary.isDetachedHead,
             amend: isAmend, push: pushAfterCommit
         )
     }
@@ -1222,6 +1228,89 @@ final class RepositoryWorkspaceModel {
         }
     }
 
+    func prepareDetachedHeadLeave(
+        targetDescription: String,
+        targetRevision: String? = nil,
+        onCompleted: (@MainActor () -> Void)? = nil,
+        proceed: @escaping @MainActor () async -> String?
+    ) async -> PendingDetachedHeadLeave? {
+        let evaluation = await GitService.evaluateDetachedHeadLeave(
+            at: repository.path,
+            targetDescription: targetDescription,
+            targetRevision: targetRevision
+        )
+        switch evaluation {
+        case .safeToProceed:
+            return nil
+        case .orphanedCommit(let prompt), .queryFailed(let prompt):
+            return PendingDetachedHeadLeave(
+                prompt: prompt,
+                proceed: proceed,
+                onCompleted: onCompleted
+            )
+        }
+    }
+
+    func confirmDetachedHeadLeave(
+        _ pending: PendingDetachedHeadLeave,
+        saveBranchName: String?,
+        continueToTarget: Bool
+    ) async -> String? {
+        let trimmedBranch = saveBranchName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        if !trimmedBranch.isEmpty {
+            do {
+                try await GitService.saveDetachedCommitAsBranch(
+                    at: repository.path,
+                    branchName: trimmedBranch,
+                    expectedHeadOID: pending.prompt.headOID,
+                    checkout: !continueToTarget
+                )
+            } catch {
+                return BranchActionError.detail(error)
+            }
+
+            if !continueToTarget {
+                if pendingDetachedHeadLeave?.id == pending.id {
+                    pendingDetachedHeadLeave = nil
+                }
+                await refreshStatusAndChanges()
+                await loadBranchesAndMeta(force: true)
+                if historyLoadedOnce {
+                    await loadHistory(reset: true, preserveSelection: true)
+                }
+                appStore?.showToast(L10n.t("已创建保留分支 \(trimmedBranch)", "Saved commit to branch \(trimmedBranch)"))
+                pending.onCompleted?()
+                return nil
+            }
+
+            await loadBranchesAndMeta(force: true)
+            let err = await pending.proceed()
+            if pendingDetachedHeadLeave?.id == pending.id {
+                pendingDetachedHeadLeave = nil
+            }
+            if let err {
+                appStore?.showToast(
+                    L10n.t("已创建保留分支 \(trimmedBranch)，但继续切换失败：\(err)",
+                           "Saved branch \(trimmedBranch), but failed to switch: \(err)"),
+                    isError: true
+                )
+                return nil
+            }
+            appStore?.showToast(L10n.t("已保存至 \(trimmedBranch) 并完成切换", "Saved to \(trimmedBranch) and switched"))
+            pending.onCompleted?()
+            return nil
+        }
+
+        if pendingDetachedHeadLeave?.id == pending.id {
+            pendingDetachedHeadLeave = nil
+        }
+        let err = await pending.proceed()
+        if err == nil {
+            pending.onCompleted?()
+        }
+        return err
+    }
+
     func openInteractiveRebase(baseRef: String, displayName: String, isRoot: Bool = false) {
         activeInteractiveRebaseRequest = InteractiveRebaseRequest(
             baseRef: baseRef,
@@ -1653,11 +1742,47 @@ final class RepositoryWorkspaceModel {
 
     func submitCommit() async {
         guard canCommit, pendingFilteredCommit == nil else { return }
-        if appStore?.settings.confirmFilteredCommit != false, let review = filteredCommitReview {
-            pendingFilteredCommit = review
+        let commitFiles = changesViewMode == .changelists
+            ? selectedFilesForChangeListCommit
+            : changes.filter { $0.isStaged && !$0.isConflicted }
+        let query = fileFilterQuery
+        let hiddenPaths = query.isEmpty
+            ? []
+            : commitFiles.compactMap { $0.path.lowercased().contains(query) ? nil : $0.path }
+
+        let checkHidden = appStore?.settings.confirmFilteredCommit != false
+        let checkRisks = appStore?.settings.confirmPreCommitRisks != false
+
+        let risks: PreCommitRiskReport
+        if checkRisks {
+            risks = await GitService.inspectPreCommitRisks(
+                at: repository.path,
+                files: commitFiles,
+                mode: changesViewMode,
+                isDetachedHead: statusSummary.isDetachedHead,
+                headOID: statusSummary.lastCommitHash
+            )
+        } else {
+            risks = .empty
+        }
+
+        let needHidden = checkHidden && !hiddenPaths.isEmpty
+        let needRisks = checkRisks && !risks.isEmpty
+        if needHidden || needRisks {
+            pendingFilteredCommit = FilteredCommitReview(
+                files: commitFiles,
+                hiddenPaths: hiddenPaths,
+                mode: changesViewMode,
+                branch: statusSummary.currentBranch,
+                head: statusSummary.lastCommitHash,
+                isDetachedHead: statusSummary.isDetachedHead,
+                amend: isAmend,
+                push: pushAfterCommit,
+                risks: risks
+            )
             return
         }
-        await performCommit()
+        await performCommit(verifyLiveIndex: false)
     }
 
     func showAllCommitFiles() {
@@ -1665,20 +1790,42 @@ final class RepositoryWorkspaceModel {
         fileFilterText = ""
     }
 
+    func createBranchBeforeCommit() {
+        pendingFilteredCommit = nil
+        openCreateBranchSheet(from: .current)
+    }
+
     func confirmFilteredCommit(_ review: FilteredCommitReview) async {
         guard pendingFilteredCommit?.id == review.id else { return }
         pendingFilteredCommit = nil
-        guard canCommit, filteredCommitReview?.scopeMatches(review) == true else {
+        let commitFiles = changesViewMode == .changelists
+            ? selectedFilesForChangeListCommit
+            : changes.filter { $0.isStaged && !$0.isConflicted }
+        let query = fileFilterQuery
+        let hiddenPaths = query.isEmpty
+            ? []
+            : commitFiles.compactMap { $0.path.lowercased().contains(query) ? nil : $0.path }
+        let liveReview = FilteredCommitReview(
+            files: commitFiles,
+            hiddenPaths: hiddenPaths,
+            mode: changesViewMode,
+            branch: statusSummary.currentBranch,
+            head: statusSummary.lastCommitHash,
+            isDetachedHead: statusSummary.isDetachedHead,
+            amend: isAmend,
+            push: pushAfterCommit
+        )
+        guard canCommit, liveReview.scopeMatches(review) else {
             errorMessage = L10n.t(
                 "提交范围或选项已变化，请重新检查后提交。",
                 "The commit scope or options changed. Review them before committing again."
             )
             return
         }
-        await performCommit()
+        await performCommit(verifyLiveIndex: true)
     }
 
-    private func performCommit() async {
+    private func performCommit(verifyLiveIndex: Bool = false) async {
         let summary = commitSummary.trimmingCharacters(in: .whitespacesAndNewlines)
         let body = commitBody.trimmingCharacters(in: .whitespacesAndNewlines)
         let fullMessage = body.isEmpty ? summary : "\(summary)\n\n\(body)"
@@ -1722,7 +1869,7 @@ final class RepositoryWorkspaceModel {
                 activeDraftChangeListId = nil
             } else {
                 // Staging commits the entire index, including edits made outside GitX while the sheet was open.
-                if !fileFilterQuery.isEmpty {
+                if verifyLiveIndex || !fileFilterQuery.isEmpty {
                     let expected = changes.filter { $0.isStaged && !$0.isConflicted }
                     let summary = statusSummary
                     let live = try await GitService.workingChanges(at: repository.path)
@@ -2464,6 +2611,8 @@ final class RepositoryWorkspaceModel {
                         selectedCommit = matching
                         if selectedCommitFiles.isEmpty {
                             selectCommit(matching)
+                        } else {
+                            refreshSelectedCommitContainingRefs()
                         }
                     } else if let first = commits.first {
                         selectCommit(first)
@@ -2488,10 +2637,13 @@ final class RepositoryWorkspaceModel {
         isSelectingUncommittedInHistory = false
         clearInlineCommitComparisonState()
         commitSelectTask?.cancel()
+        containingRefsTask?.cancel()
         commitFileDiffTask?.cancel()
         commitTreeLoadTask?.cancel()
         treeFilePreviewTask?.cancel()
         selectedCommit = nil
+        selectedCommitContainingRefs = nil
+        isLoadingSelectedCommitContainingRefs = false
         selectedCommitFiles = []
         selectedCommitFilePath = nil
         selectedCommitDiffFiles = []
@@ -2501,8 +2653,11 @@ final class RepositoryWorkspaceModel {
         historyJump = nil
         isSelectingUncommittedInHistory = true
         selectedCommit = nil
+        selectedCommitContainingRefs = nil
+        isLoadingSelectedCommitContainingRefs = false
         clearInlineCommitComparisonState()
         commitSelectTask?.cancel()
+        containingRefsTask?.cancel()
         commitFileDiffTask?.cancel()
         commitTreeLoadTask?.cancel()
         treeFilePreviewTask?.cancel()
@@ -2520,8 +2675,10 @@ final class RepositoryWorkspaceModel {
         selectedCommitFilePath = nil
         selectedCommitDiffFiles = []
         commitSelectTask?.cancel()
+        containingRefsTask?.cancel()
         commitFileDiffTask?.cancel()
         if commitChanged {
+            selectedCommitContainingRefs = nil
             commitTreeLoadTask?.cancel()
             treeFilePreviewTask?.cancel()
             commitTreeEntries = []
@@ -2531,6 +2688,7 @@ final class RepositoryWorkspaceModel {
             selectedTreeFileContent = nil
             selectedTreeFileDiff = []
         }
+        refreshSelectedCommitContainingRefs()
         commitSelectTask = Task { [weak self] in
             guard let self else { return }
             do {
@@ -3044,12 +3202,58 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func resetToCommit(_ hash: String, mode: String) async {
-        await performAction("Reset (\(mode))") {
-            try await GitService.resetToCommit(at: self.repository.path, hash: hash, mode: mode)
-            await self.loadHistory(reset: true)
-            await self.loadBranchesAndMeta(force: true)
+    func openContainingRefs(for commit: GitCommit) {
+        activeContainingRefsRequest = CommitContainingRefsRequest(
+            commitHash: commit.hash,
+            shortHash: commit.shortHash,
+            subject: commit.subject
+        )
+    }
+
+    func refreshSelectedCommitContainingRefs() {
+        containingRefsTask?.cancel()
+        guard let commit = selectedCommit else {
+            selectedCommitContainingRefs = nil
+            isLoadingSelectedCommitContainingRefs = false
+            return
         }
+        let targetHash = commit.hash
+        let currentBranch = statusSummary.isDetachedHead ? nil : statusSummary.currentBranch
+        isLoadingSelectedCommitContainingRefs = true
+        containingRefsTask = Task { [weak self] in
+            guard let self else { return }
+            let result = await GitService.containingRefs(
+                at: self.repository.path,
+                commitHash: targetHash,
+                currentBranch: currentBranch
+            )
+            guard !Task.isCancelled, self.selectedCommit?.hash == targetHash else { return }
+            self.selectedCommitContainingRefs = result
+            self.isLoadingSelectedCommitContainingRefs = false
+        }
+    }
+
+    func resetToCommit(_ hash: String, mode: String, bypassDetachedGuard: Bool = false) async {
+        let perform: @MainActor () async -> String? = { [weak self] in
+            guard let self else { return nil }
+            var failure: String?
+            await self.performAction("Reset (\(mode))", onFailure: { failure = $0.localizedDescription }) {
+                try await GitService.resetToCommit(at: self.repository.path, hash: hash, mode: mode)
+                await self.loadHistory(reset: true)
+                await self.loadBranchesAndMeta(force: true)
+            }
+            return failure
+        }
+        if !bypassDetachedGuard,
+           let pending = await prepareDetachedHeadLeave(
+               targetDescription: "Reset \(mode) \(String(hash.prefix(7)))",
+               targetRevision: hash,
+               proceed: perform
+           ) {
+            pendingDetachedHeadLeave = pending
+            return
+        }
+        _ = await perform()
     }
 
     func copyToClipboard(_ text: String, label: String = L10n.t("已复制", "Copied")) {
@@ -3290,12 +3494,27 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func checkoutBranch(_ name: String) async {
-        await performAction(L10n.t("切换至 \(name)", "Checkout \(name)")) {
-            try await GitService.checkoutBranch(at: self.repository.path, name: name)
-            await self.loadBranchesAndMeta(force: true)
-            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+    func checkoutBranch(_ name: String, bypassDetachedGuard: Bool = false) async {
+        let perform: @MainActor () async -> String? = { [weak self] in
+            guard let self else { return nil }
+            var failure: String?
+            await self.performAction(L10n.t("切换至 \(name)", "Checkout \(name)"), onFailure: { failure = $0.localizedDescription }) {
+                try await GitService.checkoutBranch(at: self.repository.path, name: name)
+                await self.loadBranchesAndMeta(force: true)
+                if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+            }
+            return failure
         }
+        if !bypassDetachedGuard,
+           let pending = await prepareDetachedHeadLeave(
+               targetDescription: name,
+               targetRevision: name,
+               proceed: perform
+           ) {
+            pendingDetachedHeadLeave = pending
+            return
+        }
+        _ = await perform()
     }
 
     func activateRemote(_ remote: GitBranch) async {
@@ -3315,23 +3534,51 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func activateLocal(_ local: GitBranch) async -> String? {
+    func activateLocal(_ local: GitBranch, bypassDetachedGuard: Bool = false) async -> String? {
         if local.isCurrent { return nil }
         if let tree = worktreeByBranch[local.localName] {
             await appStore?.openWorktree(tree, from: repository)
             return nil
         }
-        return await performBranchAction(L10n.t("切换至 \(local.localName)", "Switch to \(local.localName)")) {
-            try await GitRunner.shared.run(args: ["switch", "--no-guess", "--", local.localName], in: self.repository.path)
+        let perform: @MainActor () async -> String? = { [weak self] in
+            guard let self else { return nil }
+            return await self.performBranchAction(L10n.t("切换至 \(local.localName)", "Switch to \(local.localName)")) {
+                try await GitRunner.shared.run(args: ["switch", "--no-guess", "--", local.localName], in: self.repository.path)
+            }
         }
+        if !bypassDetachedGuard,
+           let pending = await prepareDetachedHeadLeave(
+               targetDescription: local.localName,
+               targetRevision: local.fullRef,
+               proceed: perform
+           ) {
+            pendingDetachedHeadLeave = pending
+            return nil
+        }
+        return await perform()
     }
 
-    func checkoutDetached(_ remote: GitBranch) async {
-        await performAction(L10n.t("分离检出 \(remote.name)", "Detach at \(remote.name)")) {
-            try await GitRunner.shared.run(args: ["checkout", "--detach", remote.fullRef], in: self.repository.path)
-            await self.loadBranchesAndMeta(force: true)
-            if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+    func checkoutDetached(_ remote: GitBranch, bypassDetachedGuard: Bool = false) async {
+        let perform: @MainActor () async -> String? = { [weak self] in
+            guard let self else { return nil }
+            var failure: String?
+            await self.performAction(L10n.t("分离检出 \(remote.name)", "Detach at \(remote.name)"), onFailure: { failure = $0.localizedDescription }) {
+                try await GitRunner.shared.run(args: ["checkout", "--detach", remote.fullRef], in: self.repository.path)
+                await self.loadBranchesAndMeta(force: true)
+                if self.historyLoadedOnce { await self.loadHistory(reset: true) }
+            }
+            return failure
         }
+        if !bypassDetachedGuard,
+           let pending = await prepareDetachedHeadLeave(
+               targetDescription: remote.name,
+               targetRevision: remote.fullRef,
+               proceed: perform
+           ) {
+            pendingDetachedHeadLeave = pending
+            return
+        }
+        _ = await perform()
     }
 
     func openCreateBranchSheet(from source: BranchCreationSource = .current) {
@@ -3362,8 +3609,33 @@ final class RepositoryWorkspaceModel {
         return failure
     }
 
-    func createBranch(name: String, source: BranchCreationSource, checkout: Bool, track: Bool = true) async -> String? {
-        await performBranchAction(L10n.t("创建分支 \(name)", "Create branch \(name)")) {
+    func createBranch(name: String, source: BranchCreationSource, checkout: Bool, track: Bool = true, bypassDetachedGuard: Bool = false) async -> String? {
+        if checkout && !bypassDetachedGuard {
+            let targetRevision: String?
+            switch source {
+            case .current:
+                targetRevision = nil
+            case .remote(let branch):
+                targetRevision = branch.fullRef
+            case .commit(let hash):
+                targetRevision = hash
+            }
+            if let targetRevision,
+               let pending = await prepareDetachedHeadLeave(
+                   targetDescription: name,
+                   targetRevision: targetRevision,
+                   proceed: { [weak self] in
+                       await self?.performBranchAction(L10n.t("创建分支 \(name)", "Create branch \(name)")) {
+                           guard let self else { return }
+                           try await GitService.createBranch(at: self.repository.path, name: name, source: source, checkout: checkout, track: track)
+                       }
+                   }
+               ) {
+                pendingDetachedHeadLeave = pending
+                return nil
+            }
+        }
+        return await performBranchAction(L10n.t("创建分支 \(name)", "Create branch \(name)")) {
             try await GitService.createBranch(at: self.repository.path, name: name, source: source, checkout: checkout, track: track)
         }
     }

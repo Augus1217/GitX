@@ -210,6 +210,7 @@ struct ReflogSheet: View {
     @State private var recoverError: String? = nil
     @State private var isRecovering: Bool = false
     @State private var confirmDialog: GlassConfirmDialogData? = nil
+    @State private var detachedLeavePrompt: PendingDetachedHeadLeave? = nil
 
     private static let timeFormatter: DateFormatter = {
         let f = DateFormatter()
@@ -259,6 +260,11 @@ struct ReflogSheet: View {
         }
         .sheet(item: $confirmDialog) { data in
             GlassConfirmSheet(data: data)
+        }
+        .sheet(item: $detachedLeavePrompt) { pending in
+            DetachedHeadLeaveSheet(model: model, pending: pending) {
+                detachedLeavePrompt = nil
+            }
         }
     }
 
@@ -624,7 +630,19 @@ struct ReflogSheet: View {
                                 Divider()
                                 Button(lang.t("检出此提交 (Detached HEAD)", "Checkout (Detached HEAD)"), systemImage: "arrow.down.to.line") {
                                     Task {
-                                        await model.checkoutBranch(entry.hash)
+                                        if let pending = await model.prepareDetachedHeadLeave(
+                                            targetDescription: entry.shortHash,
+                                            targetRevision: entry.hash,
+                                            onCompleted: { dismiss() },
+                                            proceed: {
+                                                await model.checkoutBranch(entry.hash, bypassDetachedGuard: true)
+                                                return model.errorMessage
+                                            }
+                                        ) {
+                                            detachedLeavePrompt = pending
+                                            return
+                                        }
+                                        await model.checkoutBranch(entry.hash, bypassDetachedGuard: true)
                                         dismiss()
                                     }
                                 }
@@ -823,6 +841,27 @@ struct ReflogSheet: View {
                     isRecovering = true
                     recoverError = nil
                     Task {
+                        if recoverCheckout,
+                           let pending = await model.prepareDetachedHeadLeave(
+                               targetDescription: name,
+                               targetRevision: entry.hash,
+                               onCompleted: {
+                                   recoverTarget = nil
+                                   dismiss()
+                               },
+                               proceed: {
+                                   await model.recoverFromReflog(
+                                       branchName: name,
+                                       commitHash: entry.hash,
+                                       checkout: true
+                                   )
+                               }
+                           ) {
+                            isRecovering = false
+                            recoverTarget = nil
+                            detachedLeavePrompt = pending
+                            return
+                        }
                         let error = await model.recoverFromReflog(
                             branchName: name,
                             commitHash: entry.hash,
@@ -858,7 +897,19 @@ struct ReflogSheet: View {
             isDestructive: hard
         ) {
             Task {
-                await model.resetToCommit(entry.hash, mode: mode)
+                if let pending = await model.prepareDetachedHeadLeave(
+                    targetDescription: "Reset \(mode) \(entry.shortHash)",
+                    targetRevision: entry.hash,
+                    onCompleted: { dismiss() },
+                    proceed: {
+                        await model.resetToCommit(entry.hash, mode: mode, bypassDetachedGuard: true)
+                        return model.errorMessage
+                    }
+                ) {
+                    detachedLeavePrompt = pending
+                    return
+                }
+                await model.resetToCommit(entry.hash, mode: mode, bypassDetachedGuard: true)
                 dismiss()
             }
         }
