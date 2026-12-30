@@ -4,6 +4,43 @@ import Testing
 @testable import GitX
 
 struct GitTrackingBranchTests {
+    @Test @MainActor func onlyUnmergedBranchesOfferForceDeletion() async throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        let path = root.appendingPathComponent("repo").path
+        try FileManager.default.createDirectory(atPath: path, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        for args in [
+            ["init", "-b", "main"], ["config", "user.name", "Tester"],
+            ["config", "user.email", "tester@example.com"], ["config", "commit.gpgsign", "false"],
+            ["commit", "--allow-empty", "-m", "base"], ["branch", "merged"],
+            ["checkout", "-b", "feat/demo"], ["commit", "--allow-empty", "-m", "unique"],
+            ["checkout", "main"]
+        ] {
+            _ = try await GitRunner.shared.run(args: args, in: path)
+        }
+        let store = AppStore(persistence: RepoStorePersistence(baseDirectory: root.appendingPathComponent("store")))
+        let model = RepositoryWorkspaceModel(repository: SavedRepository(name: "Test", path: path), appStore: store)
+        defer { model.stopWatching() }
+
+        await model.deleteBranch("merged")
+        #expect(model.pendingForceDeleteBranch == nil)
+        #expect(model.errorMessage == nil)
+        await model.deleteBranch("feat/demo")
+        #expect(model.pendingForceDeleteBranch == "feat/demo")
+        #expect(model.errorMessage == nil)
+        model.pendingForceDeleteBranch = nil
+        let remaining = try await GitService.branches(at: path)
+        #expect(remaining.contains { $0.name == "feat/demo" })
+        #expect(!remaining.contains { $0.name == "merged" })
+
+        await model.deleteBranch("feat/demo", force: true)
+        let afterDelete = try await GitService.branches(at: path)
+        #expect(!afterDelete.contains { $0.name == "feat/demo" })
+        await model.deleteBranch("missing")
+        #expect(model.pendingForceDeleteBranch == nil)
+        #expect(model.errorMessage != nil)
+    }
+
     @Test(arguments: [true, false])
     func createsBranchWithSelectedUpstream(checkout: Bool) async throws {
         let directory = FileManager.default.temporaryDirectory

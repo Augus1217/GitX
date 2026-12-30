@@ -142,6 +142,13 @@ struct RepositoryWorkspaceView: View {
         }) {
             CreateWorktreeSheet(model: model)
         }
+        .onChange(of: model.pendingForceDeleteBranch, initial: true) { _, name in
+            guard let name else { return }
+            model.pendingForceDeleteBranch = nil
+            confirmDialog = .forceDeleteBranch(name, lang: lang) { [model] in
+                Task { await model.deleteBranch(name, force: true) }
+            }
+        }
         .sheet(item: $model.pendingRemoveWorktree) { worktree in
             RemoveWorktreeSheet(model: model, worktree: worktree)
         }
@@ -937,5 +944,20 @@ private struct BranchQuickSearch: View {
                 }
             }
         }
+    }
+}
+
+extension GlassConfirmDialogData {
+    static func forceDeleteBranch(_ name: String, lang: AppLanguage, onConfirm: @escaping () -> Void) -> Self {
+        GlassConfirmDialogData(
+            title: lang.t("分支尚未完全合并", "Branch Not Fully Merged"),
+            subtitle: name,
+            message: lang.t(
+                "强制删除本地分支「\(name)」可能导致未合并的提交丢失。远程分支不受影响。",
+                "If you force delete the local branch “\(name)”, you may lose unmerged commits. Remote branches are unaffected."
+            ),
+            confirmTitle: lang.t("强制删除", "Force Delete"),
+            onConfirm: onConfirm
+        )
     }
 }
