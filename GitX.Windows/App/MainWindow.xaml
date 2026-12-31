@@ -4,13 +4,26 @@
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:local="using:GitX.Desktop">
     <Grid x:Name="Shell" Background="{ThemeResource GitXCanvasBrush}">
-        <Grid.RowDefinitions>
-            <RowDefinition Height="46"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+        <Grid x:Name="MainLayoutGrid" SizeChanged="MainLayoutSizeChanged">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition x:Name="SidebarColumn" Width="252"/>
+                <ColumnDefinition Width="Auto"/>
+                <ColumnDefinition Width="*"/>
+            </Grid.ColumnDefinitions>
 
-        <Border Grid.Row="0" Background="{ThemeResource GitXSidebarBrush}" BorderBrush="{ThemeResource GitXSubtleBorderBrush}" BorderThickness="0,0,0,1">
-            <Grid x:Name="TitleBarGrid" SizeChanged="TitleBarLayoutChanged">
+            <Border x:Name="SidebarBackdrop" Grid.RowSpan="2" IsHitTestVisible="False" Background="{ThemeResource GitXSidebarBrush}" BorderBrush="{ThemeResource GitXSubtleBorderBrush}" BorderThickness="0,0,1,0"/>
+            <Grid x:Name="WorkspaceBackdrop" Grid.Column="1" Grid.ColumnSpan="2" Grid.RowSpan="2" IsHitTestVisible="False">
+                <Border Background="{ThemeResource GitXCanvasBrush}"/>
+                <Border x:Name="AmbientGlowPrimary"/>
+                <Border x:Name="AmbientGlowSecondary"/>
+            </Grid>
+
+            <Border x:Name="TabStripBackground" Grid.ColumnSpan="3" MinHeight="46" Background="{ThemeResource GitXSidebarBrush}" BorderBrush="{ThemeResource GitXSubtleBorderBrush}" BorderThickness="0,0,0,1"/>
+            <Grid x:Name="TitleBarGrid" Grid.ColumnSpan="3" MinHeight="32" SizeChanged="TitleBarLayoutChanged">
                 <Grid.ColumnDefinitions>
                     <ColumnDefinition Width="Auto"/>
                     <ColumnDefinition Width="Auto"/>
@@ -29,22 +42,8 @@
                 </ScrollViewer>
                 <Border x:Name="TitleBarDragArea" Grid.Column="2" Background="Transparent" MinWidth="96"/>
             </Grid>
-        </Border>
 
-        <Grid x:Name="MainLayoutGrid" Grid.Row="1" SizeChanged="MainLayoutSizeChanged">
-            <Grid.ColumnDefinitions>
-                <ColumnDefinition x:Name="SidebarColumn" Width="252"/>
-                <ColumnDefinition Width="Auto"/>
-                <ColumnDefinition Width="*"/>
-            </Grid.ColumnDefinitions>
-
-            <Grid x:Name="WorkspaceBackdrop" Grid.Column="2" IsHitTestVisible="False">
-                <Border Background="{ThemeResource GitXCanvasBrush}"/>
-                <Border x:Name="AmbientGlowPrimary"/>
-                <Border x:Name="AmbientGlowSecondary"/>
-            </Grid>
-
-            <Border x:Name="SidebarPanel" Grid.Column="0" Background="{ThemeResource GitXSidebarBrush}" BorderBrush="{ThemeResource GitXSubtleBorderBrush}" BorderThickness="0,0,1,0">
+            <Border x:Name="SidebarPanel" Grid.Row="1" Background="Transparent" Margin="0,0,1,0">
                 <Grid Padding="12,12,12,10">
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto"/>
@@ -112,7 +111,7 @@
                 </Grid>
             </Border>
 
-            <local:HorizontalResizeHandle x:Name="SidebarSplitter" Grid.Column="1" Width="8" Background="Transparent"
+            <local:HorizontalResizeHandle x:Name="SidebarSplitter" Grid.Row="1" Grid.Column="1" Width="8" Background="Transparent"
                     PointerPressed="SidebarSplitterPressed" PointerMoved="SidebarSplitterMoved"
                     PointerReleased="SidebarSplitterReleased" PointerCanceled="SidebarSplitterCanceled"
                     PointerCaptureLost="SidebarSplitterCanceled" DoubleTapped="SidebarSplitterDoubleTapped"
@@ -121,7 +120,7 @@
                         Background="{ThemeResource GitXBorderBrush}" HorizontalAlignment="Center" VerticalAlignment="Center"/>
             </local:HorizontalResizeHandle>
 
-            <Grid Grid.Column="2" Padding="8,10,14,8" RowSpacing="8">
+            <Grid x:Name="MainColumn" Grid.Row="1" Grid.Column="2" Padding="8,10,14,8" RowSpacing="8">
                 <Grid.RowDefinitions>
                     <RowDefinition Height="*"/>
                     <RowDefinition Height="Auto"/>
@@ -147,7 +146,7 @@
                     </Grid.RowDefinitions>
 
                     <Border x:Name="RepoHeaderCard" Grid.Row="0" Margin="0,0,0,8" Background="{ThemeResource GitXCardBrush}" BorderBrush="{ThemeResource GitXCardBorderBrush}" BorderThickness="1" CornerRadius="16" Padding="14,10">
-                        <StackPanel Spacing="8">
+                        <StackPanel x:Name="RepoHeaderRows" Spacing="8">
                             <Grid ColumnSpacing="12">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="Auto"/>

@@ -228,7 +228,16 @@ public sealed partial class MainWindow : Window
         RepoStatsHost.Children.Clear();
     }
 
-    private void TitleBarLayoutChanged(object sender, SizeChangedEventArgs args) => UpdateTabsScrollMaxWidth();
+    private void TitleBarLayoutChanged(object sender, SizeChangedEventArgs args)
+    {
+        // Keep the search field in place without overlapping a taller, text-scaled title.
+        if (ReferenceEquals(sender, TitleBarGrid) && args.NewSize.Height != args.PreviousSize.Height)
+        {
+            double inset = Math.Max(0, TabStripBackground.MinHeight - args.NewSize.Height);
+            SidebarPanel.Padding = new Thickness(0, inset, 0, 0);
+        }
+        UpdateTabsScrollMaxWidth();
+    }
 
     private void UpdateTabsScrollMaxWidth()
     {
@@ -264,7 +273,7 @@ public sealed partial class MainWindow : Window
     private void UpdateAmbientCanvas()
     {
         var dark = IsDark;
-        SidebarPanel.Background = GitXPalette.SidebarGradientBrush(dark);
+        SidebarBackdrop.Background = GitXPalette.SidebarGradientBrush(dark);
         Color tint = topMode == "workspace" && repo != null
             ? GitXPalette.RepoBadgeColor(State.Remember(repo.Root).Name)
             : topMode == "stats"
@@ -452,6 +461,9 @@ public sealed partial class MainWindow : Window
             workspaceRefresh?.Cancel();
         }
         topMode = mode;
+        // The repository card has space above its buttons. Scrollable pages need
+        // the full caption height, and a visible tab strip still reserves 46 DIPs.
+        TitleBarGrid.MinHeight = mode == "workspace" ? 24 : 32;
         DashboardView.Visibility = mode == "dashboard" ? Visibility.Visible : Visibility.Collapsed;
         StatsView.Visibility = mode == "stats" ? Visibility.Visible : Visibility.Collapsed;
         EmptyView.Visibility = mode == "empty" ? Visibility.Visible : Visibility.Collapsed;
