@@ -1322,6 +1322,7 @@ try
     GlobalNavVisibilityTests.Run(root, Check);
     WindowsParityTests.Run(root, Check);
     HistoryColumnLayoutTests.Run(root, Check);
+    await SafeDirectoryTests.Run(root, Check);
 
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
