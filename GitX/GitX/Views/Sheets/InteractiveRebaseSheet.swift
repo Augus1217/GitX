@@ -8,6 +8,8 @@ struct InteractiveRebaseSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.isPresentedInToolWindow) private var isToolWindow
+    @Environment(\.isToolWindowFullScreen) private var isToolWindowFullScreen
 
     @State private var snapshot: InteractiveRebaseSnapshot?
     @State private var originalEntries: [InteractiveRebaseEntry] = []
@@ -47,7 +49,7 @@ struct InteractiveRebaseSheet: View {
             GlassHairlineDivider()
             footerBar
         }
-        .frame(minWidth: 780, idealWidth: 920, minHeight: 540, idealHeight: 660)
+        .frame(minWidth: 740, idealWidth: 920, maxWidth: .infinity, minHeight: 520, idealHeight: 660, maxHeight: .infinity)
         .background(GitXTheme.canvasBackground(scheme: scheme))
         .task {
             autoStash = hasDirtyChanges
@@ -85,8 +87,14 @@ struct InteractiveRebaseSheet: View {
                 .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
                 .disabled(isRunning)
         }
-        .padding(.horizontal, 18)
+        .padding(.leading, isToolWindow && !isToolWindowFullScreen ? 76 : 18)
+        .padding(.trailing, 18)
         .padding(.vertical, 12)
+        .background {
+            if isToolWindow {
+                TitlebarDragZoomArea()
+            }
+        }
     }
 
     private var summaryStrip: some View {

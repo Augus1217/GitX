@@ -54,6 +54,21 @@ struct GitXApp: App {
         .windowStyle(.hiddenTitleBar)
         .defaultSize(width: 1180, height: 780)
 
+        WindowGroup(id: "workspace-tool-window", for: UUID.self) { $toolWindowId in
+            if let store, let toolWindowId {
+                WorkspaceToolWindowRoot(windowId: toolWindowId)
+                    .environment(store)
+                    .environment(\.appLanguage, store.settings.language)
+                    .environment(\.interfaceLayout, store.settings.interfaceLayout)
+                    .environment(\.locale, store.settings.language.locale)
+                    .preferredColorScheme(store.settings.themeMode.colorScheme)
+            }
+        }
+        .windowStyle(.hiddenTitleBar)
+        .defaultSize(width: 1180, height: 740)
+        .windowResizability(.contentMinSize)
+        .restorationBehavior(.disabled)
+
         Window(lang.t("设置", "Settings"), id: "settings-window") {
             if let store {
                 SettingsView()
@@ -65,7 +80,8 @@ struct GitXApp: App {
             }
         }
         .windowStyle(.hiddenTitleBar)
-        .windowResizability(.contentSize)
+        .defaultSize(width: 660, height: 580)
+        .windowResizability(.contentMinSize)
     }
 
     @CommandsBuilder

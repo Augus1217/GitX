@@ -272,7 +272,7 @@ struct BranchPullSheet: View {
         }
         .disabled(refreshing || model.isBusy)
         .interactiveDismissDisabled(refreshing)
-        .frame(width: 480)
+        .frame(minWidth: 440, idealWidth: 480, maxWidth: .infinity)
         .sheet(item: $confirmPublishDialog) { data in
             GlassConfirmSheet(data: data)
         }

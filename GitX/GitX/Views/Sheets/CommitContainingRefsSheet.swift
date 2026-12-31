@@ -58,7 +58,7 @@ struct CommitContainingRefsSheet: View {
                 .keyboardShortcut(.cancelAction)
             }
         }
-        .frame(width: 540, height: 500)
+        .frame(minWidth: 460, idealWidth: 540, maxWidth: .infinity, minHeight: 380, idealHeight: 500, maxHeight: .infinity)
         .task(id: request.commitHash) {
             await reload()
         }

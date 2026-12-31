@@ -367,6 +367,8 @@ struct FileInspectorSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.isPresentedInToolWindow) private var isToolWindow
+    @Environment(\.isToolWindowFullScreen) private var isToolWindowFullScreen
 
     @State private var vm: FileInspectorViewModel
     @State private var confirmRestoreDialog: GlassConfirmDialogData?
@@ -440,8 +442,14 @@ struct FileInspectorSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.horizontal, 18)
+            .padding(.leading, isToolWindow && !isToolWindowFullScreen ? 76 : 18)
+            .padding(.trailing, 18)
             .padding(.vertical, 14)
+            .background {
+                if isToolWindow {
+                    TitlebarDragZoomArea()
+                }
+            }
 
             GlassHairlineDivider()
 
@@ -456,9 +464,15 @@ struct FileInspectorSheet: View {
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .background { GlassMenuTint().ignoresSafeArea() }
+        .background {
+            if isToolWindow {
+                AmbientCanvasBackground(accentIndex: accentIndex)
+            } else {
+                GlassMenuTint().ignoresSafeArea()
+            }
+        }
         .presentationBackground(.ultraThinMaterial)
-        .frame(minWidth: 960, idealWidth: 1120, minHeight: 620, idealHeight: 700)
+        .frame(minWidth: 880, idealWidth: 1120, maxWidth: .infinity, minHeight: 560, idealHeight: 700, maxHeight: .infinity)
         .sheet(item: $confirmRestoreDialog) { data in
             GlassConfirmSheet(data: data)
         }

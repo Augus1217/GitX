@@ -350,7 +350,14 @@ struct FilteredCommitSheet: View {
             onSecondary: hasHidden ? { model.showAllCommitFiles() } : nil,
             onPrimary: { Task { await model.confirmFilteredCommit(review) } }
         )
-        .frame(width: 480, height: min(450, max(250, 225 + CGFloat(itemCount) * 24 + CGFloat(hasRisks ? builtSections.count * 30 : 0) + (warningBanner != nil ? 44 : 0))))
+        .frame(
+            minWidth: 440,
+            idealWidth: 480,
+            maxWidth: .infinity,
+            minHeight: 250,
+            idealHeight: min(450, max(250, 225 + CGFloat(itemCount) * 24 + CGFloat(hasRisks ? builtSections.count * 30 : 0) + (warningBanner != nil ? 44 : 0))),
+            maxHeight: .infinity
+        )
     }
 }
 
@@ -465,6 +472,13 @@ struct StageTrackedReviewSheet: View {
             onSecondary: review.hiddenToStagePaths.isEmpty ? nil : { model.showAllStageTrackedFiles() },
             onPrimary: { Task { await model.confirmStageTracked(review) } }
         )
-        .frame(width: 500, height: min(500, max(260, 220 + CGFloat(itemCount) * 24 + CGFloat(builtSections.count) * 28)))
+        .frame(
+            minWidth: 460,
+            idealWidth: 500,
+            maxWidth: .infinity,
+            minHeight: 260,
+            idealHeight: min(500, max(260, 220 + CGFloat(itemCount) * 24 + CGFloat(builtSections.count) * 28)),
+            maxHeight: .infinity
+        )
     }
 }

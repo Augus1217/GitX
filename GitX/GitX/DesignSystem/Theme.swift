@@ -805,6 +805,7 @@ struct GlassSheetContainer<Header: View, Content: View, Footer: View>: View {
                     .padding(.vertical, 14)
             }
         }
+        .background(ResizableSheetWindowConfigurator())
         .presentationBackground(.ultraThinMaterial)
     }
 }

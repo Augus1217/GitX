@@ -255,7 +255,7 @@ struct CreateWorktreeSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 520)
+        .frame(minWidth: 460, idealWidth: 520, maxWidth: .infinity)
         .onAppear {
             configureInitialValues()
         }
@@ -681,7 +681,7 @@ struct RemoveWorktreeSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 460)
+        .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity)
     }
 
     private func submit() {
@@ -770,7 +770,7 @@ struct LockWorktreeSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 420)
+        .frame(minWidth: 380, idealWidth: 420, maxWidth: .infinity)
     }
 
     private func submit() {

@@ -123,7 +123,7 @@ struct CloneRepoSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 540)
+        .frame(minWidth: 460, idealWidth: 540, maxWidth: .infinity)
     }
 
     private func startClone() async {

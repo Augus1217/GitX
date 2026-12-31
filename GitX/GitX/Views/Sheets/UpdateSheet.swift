@@ -16,7 +16,14 @@ struct UpdateSheet: View {
         } footer: {
             footerView
         }
-        .frame(width: 520, height: sheetHeight)
+        .frame(
+            minWidth: 480,
+            idealWidth: 540,
+            maxWidth: .infinity,
+            minHeight: min(sheetHeight, 320),
+            idealHeight: sheetHeight,
+            maxHeight: .infinity
+        )
         .interactiveDismissDisabled(isInstalling)
     }
 

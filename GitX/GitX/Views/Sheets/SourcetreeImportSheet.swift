@@ -125,7 +125,7 @@ struct SourcetreeImportSheet: View {
                 .disabled(selectedPaths.isEmpty)
             }
         }
-        .frame(width: 620, height: 540)
+        .frame(minWidth: 520, idealWidth: 640, maxWidth: .infinity, minHeight: 420, idealHeight: 540, maxHeight: .infinity)
         .task {
             isLoading = true
             defer { isLoading = false }

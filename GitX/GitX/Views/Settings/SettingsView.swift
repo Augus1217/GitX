@@ -85,6 +85,7 @@ struct SettingsView: View {
                 .padding(.trailing, 20)
                 .padding(.top, 8)
                 .padding(.bottom, 6)
+                .background(TitlebarDragZoomArea())
 
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -107,7 +108,7 @@ struct SettingsView: View {
             }
             .ignoresSafeArea(edges: .top)
         }
-        .frame(width: 620, height: 520)
+        .frame(minWidth: 560, idealWidth: 660, maxWidth: .infinity, minHeight: 460, idealHeight: 580, maxHeight: .infinity)
         .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode))
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: selectedTab)
         .onChange(of: store.settings.aiConfig) { _, _ in
@@ -1109,6 +1110,8 @@ private struct SettingsWindowConfigurator: NSViewRepresentable {
     }
 
     private func configure(_ window: NSWindow) {
+        window.styleMask.insert(.resizable)
+        window.collectionBehavior.insert(.fullScreenPrimary)
         window.titlebarAppearsTransparent = true
         window.titleVisibility = .hidden
         window.titlebarSeparatorStyle = .none
