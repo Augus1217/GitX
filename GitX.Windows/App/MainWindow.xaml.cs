@@ -50,7 +50,6 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         InitializeCardShadows();
-        InitializeHistoryColumnHandles();
         Title = "GitX";
         try
         {
@@ -90,6 +89,7 @@ public sealed partial class MainWindow : Window
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: true);
         };
         AttachContextMenus();
+        InitializeHistoryColumnHandles();
         ApplyTitleBarColors();
         UpdateAmbientCanvas();
         OpenWindows.Add(this);

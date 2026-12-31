@@ -134,9 +134,9 @@ public sealed partial class MainWindow
             var handle = new HorizontalResizeHandle
             {
                 Width = 12,
-                Background = GitXPalette.TransparentBrush,
-                Child = pill
+                Background = GitXPalette.TransparentBrush
             };
+            handle.Children.Add(pill);
             handle.PointerEntered += (_, _) =>
             {
                 hoveredResizeColumn = col;
