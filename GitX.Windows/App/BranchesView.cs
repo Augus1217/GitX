@@ -185,6 +185,82 @@ public sealed partial class MainWindow
         else await RunWithDetachedHeadGuardAsync(name, "refs/heads/" + name, () => RunGit(() => current.Action("switch", name)));
     }
 
+    private void PopulateLocalBranchMenu(MenuFlyout m, Repository currentRepo, string name, bool current, Worktree[] trees)
+    {
+        var occupiedTree = trees.FirstOrDefault(t => t.Occupies(name));
+        if (!current)
+        {
+            if (occupiedTree != null)
+                Entry(m, T("跳转到工作树", "Jump to Worktree"), () => Switch(occupiedTree.Path));
+            else
+                Entry(m, T("切换到此分支", "Switch to branch"), () => ActivateLocal(name));
+        }
+        Entry(m, T("基于此分支新建工作树…", "New Worktree from Branch…"), () => NewTree(name));
+        if (!current)
+        {
+            Entry(m, T("合并到当前分支", "Merge into current"), () => RunGit(() => currentRepo.Action("merge", name)));
+            Entry(m, T("变基当前分支到此分支", "Rebase current onto this"), () => RebaseOntoBranchAsync(name));
+            Entry(m, T("交互式变基到此分支…", "Interactive rebase onto this…"), () => OpenInteractiveRebaseDialog(name, name));
+        }
+        var compareSub = new MenuFlyoutSubItem { Text = T("版本对比", "Compare") };
+        void AddCompareItem(string title, Func<Task> action)
+        {
+            var item = new MenuFlyoutItem { Text = title };
+            item.Click += async (_, _) => await Execute(action);
+            compareSub.Items.Add(item);
+        }
+        AddCompareItem(T("与当前工作区对比", "Compare vs working tree"), () =>
+            ShowCompareResult(new CompareEndpoint("branch", name, name),
+                CompareEndpoint.WorkingTree(T("当前工作区", "Working tree")), false));
+        if (!current)
+        {
+            var currentBranch = snapshot?.Branch ?? "HEAD";
+            AddCompareItem(T("与当前分支对比 (A...B)", "Compare with current (A...B)"), () =>
+                ShowCompareResult(new CompareEndpoint("branch", currentBranch, currentBranch),
+                    new CompareEndpoint("branch", name, name), true));
+            AddCompareItem(T("与当前分支直接对比 (A..B)", "Direct compare with current (A..B)"), () =>
+                ShowCompareResult(new CompareEndpoint("branch", currentBranch, currentBranch),
+                    new CompareEndpoint("branch", name, name), false));
+        }
+        m.Items.Add(compareSub);
+        Entry(m, T("复制分支名", "Copy Branch Name"), () =>
+        {
+            CopyTextToClipboard(name);
+            return Task.CompletedTask;
+        });
+        if (!current)
+        {
+            m.Items.Add(new MenuFlyoutSeparator());
+            Entry(m, T("删除分支", "Delete branch"), () => DeleteLocalBranchAsync(currentRepo, name));
+        }
+    }
+
+    private void PopulateWorktreeMenu(MenuFlyout m, Repository currentRepo, Worktree tree, bool current)
+    {
+        if (!current)
+            Entry(m, T("在当前窗口打开", "Open in Current Window"), () => Switch(tree.Path));
+        Entry(m, T("在新窗口打开", "Open in New Window"), () => NewWindow(tree.Path));
+        m.Items.Add(new MenuFlyoutSeparator());
+        Entry(m, T("在资源管理器中打开", "Show in Explorer"), () => { OpenInExplorer(tree.Path, false); return Task.CompletedTask; });
+        AddExternalAppMenuItems(m, tree.Path);
+        Entry(m, T("复制路径", "Copy Path"), () =>
+        {
+            CopyTextToClipboard(tree.Path);
+            return Task.CompletedTask;
+        });
+        if (!tree.Main)
+        {
+            m.Items.Add(new MenuFlyoutSeparator());
+            Entry(m, tree.Locked ? T("解锁工作树", "Unlock Worktree") : T("锁定工作树…", "Lock Worktree…"),
+                () => RunGit(() => currentRepo.ManageTree(tree, tree.Locked ? "unlock" : "lock")));
+            Entry(m, T("移除工作树…", "Remove Worktree…"), async () =>
+            {
+                if (await Ask(T("确认移除整个工作树目录？", "Remove the worktree directory?"), Note(tree.Path)))
+                    await RunGit(() => currentRepo.ManageTree(tree, "remove"));
+            });
+        }
+    }
+
     private void PopulateRemoteMenu(MenuFlyout menu, string label)
     {
         Entry(menu, T("切换或跟踪", "Switch or track"), () => ActivateRemote(label));
@@ -417,29 +493,34 @@ public sealed partial class MainWindow
                 var b = treeRow.Branch!;
                 bool current = b.Current;
                 var name = b.Name;
+                var occupied = !current && trees.Any(t => t.Occupies(name));
                 FrameworkElement? mergeBadge = State.MergeDisplay.Enabled && BranchMergeFilter.InfoForBranch(b, mergeByBranch) is { } info
                     ? BuildMergeBadge(info, MergeBadgeStyle.Compact, name)
                     : null;
+                FrameworkElement? trailing = mergeBadge;
+                if (occupied)
+                {
+                    var wtIcon = new FontIcon
+                    {
+                        Glyph = "\uE8DA", FontSize = 10.5,
+                        Foreground = GitXPalette.AccentBrush(dark),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    ToolTipService.SetToolTip(wtIcon, T("已关联工作树", "Checked out in a worktree"));
+                    if (mergeBadge != null)
+                    {
+                        var pair = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4, VerticalAlignment = VerticalAlignment.Center };
+                        pair.Children.Add(mergeBadge);
+                        pair.Children.Add(wtIcon);
+                        trailing = pair;
+                    }
+                    else trailing = wtIcon;
+                }
                 panel.Children.Add(DrawerItem(treeRow.Title, current, () =>
                     current ? Task.CompletedTask : ActivateLocal(name),
-                    current ? GitXPalette.ChangeColor('A', dark) : null, m =>
-                    {
-                        if (!current)
-                        {
-                            Entry(m, T("切换到此分支", "Switch to branch"), () => ActivateLocal(name));
-                            Entry(m, T("合并到当前分支", "Merge into current"), () => RunGit(() => currentRepo.Action("merge", name)));
-                            Entry(m, T("变基当前分支到此分支", "Rebase current onto this"), () => RebaseOntoBranchAsync(name));
-                            Entry(m, T("交互式变基到此分支…", "Interactive rebase onto this…"), () => OpenInteractiveRebaseDialog(name, name));
-                        }
-                        Entry(m, T("与当前分支对比", "Compare with current"), () =>
-                            ShowCompareResult(new CompareEndpoint("branch", snapshot?.Branch ?? "HEAD", snapshot?.Branch ?? "HEAD"),
-                                new CompareEndpoint("branch", name, name), true));
-                        if (!current)
-                        {
-                            m.Items.Add(new MenuFlyoutSeparator());
-                            Entry(m, T("删除分支", "Delete branch"), () => DeleteLocalBranchAsync(currentRepo, name));
-                        }
-                    }, trailing: mergeBadge, depth: treeRow.Depth, tooltip: name));
+                    current ? GitXPalette.ChangeColor('A', dark) : null,
+                    m => PopulateLocalBranchMenu(m, currentRepo, name, current, trees),
+                    trailing: trailing, depth: treeRow.Depth, tooltip: name));
             }
         }, () => CreateRef(T("新建分支", "New branch"), "create"), BuildBranchGroupingButton(ToggleBranchGrouping));
 
@@ -451,23 +532,9 @@ public sealed partial class MainWindow
                 var label = (t.Locked ? "🔒 " : "") + t.Branch;
                 var tree = t;
                 panel.Children.Add(DrawerItem(label, current, () => Switch(tree.Path),
-                    GitXPalette.AccentBrush(dark).Color, m =>
-                    {
-                        if (!current) Entry(m, T("打开工作树", "Open worktree"), () => Switch(tree.Path));
-                        Entry(m, T("在资源管理器中打开", "Show in Explorer"), () => { OpenInExplorer(tree.Path, false); return Task.CompletedTask; });
-                        AddExternalAppMenuItems(m, tree.Path);
-                        if (!tree.Main)
-                        {
-                            Entry(m, tree.Locked ? T("解锁工作树", "Unlock") : T("锁定工作树", "Lock"),
-                                () => RunGit(() => currentRepo.ManageTree(tree, tree.Locked ? "unlock" : "lock")));
-                            m.Items.Add(new MenuFlyoutSeparator());
-                            Entry(m, T("移除工作树", "Remove"), async () =>
-                            {
-                                if (await Ask(T("确认移除整个工作树目录？", "Remove the worktree directory?"), Note(tree.Path)))
-                                    await RunGit(() => currentRepo.ManageTree(tree, "remove"));
-                            });
-                        }
-                    }));
+                    GitXPalette.AccentBrush(dark).Color,
+                    m => PopulateWorktreeMenu(m, currentRepo, tree, current),
+                    tooltip: tree.Path));
             }
         }, NewTree);
 
@@ -771,15 +838,18 @@ public sealed partial class MainWindow
                     FrameworkElement? extraBadge = State.MergeDisplay.Enabled && BranchMergeFilter.InfoForBranch(local, mergeByBranch) is { } info
                         ? BuildMergeBadge(info, MergeBadgeStyle.Branch, b)
                         : null;
+                    StackPanel localInfoPanel;
                     if (local.Current)
-                        AddRow(treeRow.Title, subtitle, T("当前", "Current"), extraBadge, treeRow.Depth, b);
+                        localInfoPanel = AddRow(treeRow.Title, subtitle, T("当前", "Current"), extraBadge, treeRow.Depth, b);
                     else
-                        AddRow(treeRow.Title, subtitle, null, extraBadge, treeRow.Depth, b,
+                        localInfoPanel = AddRow(treeRow.Title, subtitle, null, extraBadge, treeRow.Depth, b,
                             (trees.Any(t => t.Occupies(b)) ? T("前往工作树", "Open worktree") : T("切换", "Switch"), () => ActivateLocal(b), false),
                             (T("合并到当前", "Merge"), () => RunGit(() => repo.Action("merge", b)), false),
                             (T("变基到此", "Rebase"), () => RebaseOntoBranchAsync(b), false),
                             (T("交互变基…", "Rebase -i…"), () => OpenInteractiveRebaseDialog(b, b), false),
                             (T("删除", "Delete"), () => DeleteLocalBranchAsync(repo, b), true));
+                    localInfoPanel.Background = GitXPalette.TransparentBrush;
+                    localInfoPanel.ContextFlyout = LazyMenu(m => PopulateLocalBranchMenu(m, repo, b, local.Current, trees));
                 }
                 break;
             case "stash":
@@ -815,7 +885,9 @@ public sealed partial class MainWindow
                                 await RunGit(() => repo.ManageTree(w, "remove"));
                         }, true));
                     }
-                    AddRow(w.Branch, w.Path, w.Main ? T("主工作树", "Main") : w.Locked ? T("已锁定", "Locked") : null, null, 0, null, acts.ToArray());
+                    var wtInfoPanel = AddRow(w.Branch, w.Path, w.Main ? T("主工作树", "Main") : w.Locked ? T("已锁定", "Locked") : null, null, 0, null, acts.ToArray());
+                    wtInfoPanel.Background = GitXPalette.TransparentBrush;
+                    wtInfoPanel.ContextFlyout = LazyMenu(m => PopulateWorktreeMenu(m, repo, w, isCurrent));
                 }
                 break;
             case "remote":

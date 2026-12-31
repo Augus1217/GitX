@@ -58,6 +58,7 @@ public sealed partial class MainWindow : Window
         }
         catch { }
         InitializeWorkspace();
+        ApplySidebarWidth();
         GitCredentials.UseChinese = () => Assistant.IsChineseLanguage(State.Language);
         try
         {
@@ -135,6 +136,7 @@ public sealed partial class MainWindow : Window
         Closed += (_, _) =>
         {
             OpenWindows.Remove(this);
+            CloseOwnedToolWindows();
             lifetime.Cancel();
             mergeInsightsCts?.Cancel();
             memoryTrimTimer.Stop();
@@ -564,8 +566,8 @@ public sealed partial class MainWindow : Window
     private void ToggleSidebarClicked(object sender, RoutedEventArgs args)
     {
         sidebarVisible = !sidebarVisible;
-        SidebarColumn.Width = new GridLength(sidebarVisible ? 248 : 0);
-        SidebarPanel.Visibility = sidebarVisible ? Visibility.Visible : Visibility.Collapsed;
+        CancelSidebarDrag();
+        ApplySidebarWidth();
         if (topMode == "empty") RenderEmptyView();
     }
 
@@ -617,6 +619,7 @@ public sealed partial class MainWindow : Window
     {
         ApplyTitleBarColors();
         UpdateAmbientCanvas();
+        SyncToolWindowThemes();
         Localize();
         ApplyChromeTypography();
         if (tabs.Count > 0) DrawTabs();

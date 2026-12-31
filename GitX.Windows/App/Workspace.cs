@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
+using Windows.ApplicationModel.DataTransfer;
 using Windows.Storage.Pickers;
 using Windows.System;
 using Windows.UI;
@@ -193,11 +194,19 @@ public sealed partial class MainWindow
         return box;
     }
 
-    private async Task<bool> Ask(string title, UIElement body, string? accept = null)
+    private void CopyTextToClipboard(string text, string? notice = null)
+    {
+        var data = new DataPackage();
+        data.SetText(text);
+        Clipboard.SetContent(data);
+        Notice.Text = notice ?? T($"已复制：{text}", $"Copied: {text}");
+    }
+
+    private async Task<bool> Ask(string title, UIElement body, string? accept = null, XamlRoot? xamlRoot = null)
     {
         var dialog = new ContentDialog
         {
-            XamlRoot = Shell.XamlRoot, RequestedTheme = Shell.RequestedTheme, Title = title,
+            XamlRoot = xamlRoot ?? Shell.XamlRoot, RequestedTheme = Shell.RequestedTheme, Title = title,
             Content = new ScrollViewer { Content = body, MaxHeight = Math.Clamp(Shell.ActualHeight - 210, 160, 560) },
             PrimaryButtonText = accept ?? T("确定", "OK"), CloseButtonText = T("取消", "Cancel")
         };

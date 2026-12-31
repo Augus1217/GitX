@@ -20,6 +20,104 @@ public sealed partial class MainWindow
     private double? branchDragWidth;
     private bool branchSplitterHovered;
 
+    private uint? sidebarDragPointer;
+    private double sidebarDragStartX;
+    private double sidebarDragStartWidth;
+    private double? sidebarDragWidth;
+    private bool sidebarSplitterHovered;
+
+    private void MainLayoutSizeChanged(object sender, SizeChangedEventArgs args) => ApplySidebarWidth();
+
+    private void ApplySidebarWidth()
+    {
+        double? preference = sidebarDragWidth ?? State.SidebarWidth;
+        double width = sidebarVisible ? WorkspaceState.FitSidebarWidth(preference, MainLayoutGrid.ActualWidth) : 0;
+        SidebarColumn.Width = new GridLength(width);
+        SidebarPanel.Visibility = SidebarSplitter.Visibility = sidebarVisible ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void UpdateSidebarGrip()
+    {
+        bool dragging = sidebarDragPointer != null;
+        SidebarSplitterGrip.Height = dragging ? 56 : sidebarSplitterHovered ? 44 : 32;
+        SidebarSplitterGrip.Width = dragging ? 3.5 : sidebarSplitterHovered ? 3 : 2;
+        SidebarSplitterGrip.Opacity = dragging || sidebarSplitterHovered ? 1.0 : 0.55;
+        SidebarSplitterGrip.Background = dragging ? GitXPalette.AccentBrush(IsDark)
+            : sidebarSplitterHovered ? GitXPalette.TextSecondary(IsDark) : GitXPalette.BorderBrush(IsDark);
+    }
+
+    private void SidebarSplitterEntered(object sender, PointerRoutedEventArgs args)
+    {
+        sidebarSplitterHovered = true;
+        UpdateSidebarGrip();
+    }
+
+    private void SidebarSplitterExited(object sender, PointerRoutedEventArgs args)
+    {
+        sidebarSplitterHovered = false;
+        UpdateSidebarGrip();
+    }
+
+    private void SidebarSplitterPressed(object sender, PointerRoutedEventArgs args)
+    {
+        var point = args.GetCurrentPoint(MainLayoutGrid);
+        if (sidebarDragPointer != null || !sidebarVisible || !point.Properties.IsLeftButtonPressed
+            || !SidebarSplitter.CapturePointer(args.Pointer)) return;
+        sidebarDragPointer = args.Pointer.PointerId;
+        sidebarDragStartX = point.Position.X;
+        sidebarDragStartWidth = SidebarColumn.ActualWidth;
+        UpdateSidebarGrip();
+        args.Handled = true;
+    }
+
+    private void SidebarSplitterMoved(object sender, PointerRoutedEventArgs args)
+    {
+        if (sidebarDragPointer != args.Pointer.PointerId) return;
+        double delta = args.GetCurrentPoint(MainLayoutGrid).Position.X - sidebarDragStartX;
+        if (sidebarDragWidth == null && Math.Abs(delta) < 1) return;
+        sidebarDragWidth = Math.Clamp(Math.Round(sidebarDragStartWidth + delta),
+            WorkspaceState.MinSidebarWidth, WorkspaceState.MaxSidebarWidth);
+        ApplySidebarWidth();
+        args.Handled = true;
+    }
+
+    private void SidebarSplitterReleased(object sender, PointerRoutedEventArgs args)
+    {
+        if (sidebarDragPointer != args.Pointer.PointerId) return;
+        double width = SidebarColumn.Width.Value;
+        if (sidebarDragWidth != null && width != sidebarDragStartWidth)
+        {
+            State.SidebarWidth = width;
+            Save();
+        }
+        CancelSidebarDrag();
+        args.Handled = true;
+    }
+
+    private void SidebarSplitterCanceled(object sender, PointerRoutedEventArgs args)
+    {
+        if (sidebarDragPointer == args.Pointer.PointerId) CancelSidebarDrag();
+    }
+
+    private void CancelSidebarDrag()
+    {
+        if (sidebarDragPointer == null) return;
+        sidebarDragPointer = null;
+        sidebarDragWidth = null;
+        SidebarSplitter.ReleasePointerCaptures();
+        UpdateSidebarGrip();
+        ApplySidebarWidth();
+    }
+
+    private void SidebarSplitterDoubleTapped(object sender, DoubleTappedRoutedEventArgs args)
+    {
+        CancelSidebarDrag();
+        State.SidebarWidth = null;
+        Save();
+        ApplySidebarWidth();
+        args.Handled = true;
+    }
+
     private void WorkspacePanesSizeChanged(object sender, SizeChangedEventArgs args) => ApplyBranchDrawerWidth();
 
     private void ApplyBranchDrawerWidth()

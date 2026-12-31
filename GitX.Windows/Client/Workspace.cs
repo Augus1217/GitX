@@ -86,6 +86,12 @@ public enum GroupRenameOutcome
 
 public sealed class WorkspaceState
 {
+    public const double DefaultSidebarWidth = 252;
+    public const double MinSidebarWidth = 180;
+    public const double MaxSidebarWidth = 420;
+    public const double SidebarSplitterWidth = 8;
+    public const double MinMainWorkspaceWidth = 520;
+
     public List<Project> Projects { get; init; } = [];
     public List<string> Groups { get; init; } = [];
     public HashSet<string> CollapsedGroups { get; init; } = [];
@@ -205,8 +211,22 @@ public sealed class WorkspaceState
     public int WindowWidth { get; set; } = 1320;
     public int WindowHeight { get; set; } = 840;
     public bool WindowMaximized { get; set; }
+    public double? SidebarWidth { get; set; }
     public List<string> OpenTabs { get; init; } = [];
     public string ActiveTab { get; set; } = "";
+
+    public static double? NormalizeSidebarWidth(double? width) =>
+        width is double w && double.IsFinite(w) && w > 0
+            ? Math.Clamp(w, MinSidebarWidth, MaxSidebarWidth)
+            : null;
+
+    public static double FitSidebarWidth(double? preferred, double totalWidth)
+    {
+        double desired = NormalizeSidebarWidth(preferred) ?? DefaultSidebarWidth;
+        if (totalWidth <= 0) return desired;
+        double available = totalWidth - SidebarSplitterWidth - MinMainWorkspaceWidth;
+        return Math.Min(desired, Math.Max(MinSidebarWidth, Math.Floor(available)));
+    }
 
     public AIProfile? CurrentAIProfile() => AIProfiles.FirstOrDefault(p =>
         string.Equals(p.Endpoint, Assistant.Endpoint.Trim(), StringComparison.Ordinal)
@@ -382,6 +402,7 @@ public sealed class WorkspaceState
         state.MergeDisplay ??= new();
         state.Layout ??= new();
         state.Layout.Normalize();
+        state.SidebarWidth = NormalizeSidebarWidth(state.SidebarWidth);
         return state;
     }
 
@@ -423,6 +444,7 @@ public sealed class WorkspaceState
             WindowWidth = WindowWidth,
             WindowHeight = WindowHeight,
             WindowMaximized = WindowMaximized,
+            SidebarWidth = NormalizeSidebarWidth(SidebarWidth),
             OpenTabs = [.. OpenTabs],
             ActiveTab = ActiveTab
         };

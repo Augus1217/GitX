@@ -313,7 +313,9 @@ public sealed partial class MainWindow
         await RunGit(() => currentRepo.Resolve(c, "edit", doc, text));
     }
 
-    private async Task NewTree()
+    private Task NewTree() => NewTree(null);
+
+    private async Task NewTree(string? initialStartPoint)
     {
         if (repo == null) return;
         var localsTask = repo.Names("local", lifetime.Token);
@@ -330,7 +332,8 @@ public sealed partial class MainWindow
             .ToDictionary(g => g.Key, g => g.First().Path, StringComparer.OrdinalIgnoreCase);
 
         var initialCommit = showingHistory && History.SelectedItem is LogItem row ? row.Value.Hash : "";
-        var defaultStart = initialCommit.Length > 0 ? initialCommit : "HEAD";
+        var seededStart = !string.IsNullOrWhiteSpace(initialStartPoint) ? initialStartPoint.Trim() : initialCommit;
+        var defaultStart = seededStart.Length > 0 ? seededStart : "HEAD";
 
         string mode = "new"; // "new" | "existing" | "detached"
         bool editedPathManually = false;
@@ -361,7 +364,7 @@ public sealed partial class MainWindow
         };
         var startPointBox = new TextBox
         {
-            Text = initialCommit,
+            Text = seededStart,
             PlaceholderText = T("默认基于当前 HEAD", "Defaults to current HEAD"),
             FontFamily = new Microsoft.UI.Xaml.Media.FontFamily("Consolas"),
             CornerRadius = new CornerRadius(8), FontSize = 12
@@ -405,6 +408,11 @@ public sealed partial class MainWindow
             .ToArray();
         var existingCombo = Choices("", existingEntries.Select(e => e.Label), 0);
         existingCombo.Header = null;
+        if (!string.IsNullOrWhiteSpace(initialStartPoint))
+        {
+            int preselect = Array.FindIndex(existingEntries, e => string.Equals(e.Ref, initialStartPoint.Trim(), StringComparison.OrdinalIgnoreCase));
+            if (preselect >= 0) existingCombo.SelectedIndex = preselect;
+        }
         var existingModePanel = new StackPanel { Spacing = 11 };
         existingModePanel.Children.Add(SheetFieldRow(T("选择分支", "Select Branch"), existingCombo));
 
