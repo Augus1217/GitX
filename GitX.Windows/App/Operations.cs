@@ -151,6 +151,7 @@ public sealed partial class MainWindow
             foreach (var p in tabs)
             {
                 try { await (await Repository.Open(p.Root, lifetime.Token)).Fetch(lifetime.Token); }
+                catch (DubiousOwnershipException) { failures.Add(p.Name + "  " + T("需要信任目录（请点击仓库打开并信任）", "Trust required (open repository to trust)")); }
                 catch (Exception ex) { failures.Add(p.Name + "  " + ex.Message); }
             }
             await Load(repo!);

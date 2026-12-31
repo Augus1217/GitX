@@ -675,8 +675,7 @@ public sealed partial class MainWindow : Window
             InitializeWithWindow.Initialize(picker, WindowNative.GetWindowHandle(this));
             var folder = await picker.PickSingleFolderAsync();
             if (folder == null) return;
-            var candidate = await Repository.Open(folder.Path, lifetime.Token);
-            await Load(candidate);
+            await Switch(folder.Path);
         });
     }
 

@@ -60,7 +60,7 @@ public sealed partial class MainWindow
         Entry(menu, T("在新窗口打开", "Open in new window"), () => NewWindow(p.Root));
         Entry(menu, T("Fetch 获取远程", "Fetch"), async () =>
         {
-            var r = await Repository.Open(p.Root, lifetime.Token);
+            if (await OpenRepositoryWithTrustPromptAsync(p.Root) is not { } r) return;
             await r.Fetch(lifetime.Token);
             await RefreshSingleSummaryAsync(p.Root);
             Notice.Text = T($"已完成 Fetch：{p.Name}", $"Fetched: {p.Name}");

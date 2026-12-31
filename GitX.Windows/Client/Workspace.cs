@@ -515,7 +515,8 @@ public sealed class WorkspaceState
 public sealed record ImportCandidate(string Name, string Path, string Group, bool Exists);
 
 public sealed record RepoSummary(string Root, bool Available, string Branch, int DirtyCount,
-    int ConflictCount, int Ahead, int Behind, string LastSubject, long LastTimestamp);
+    int ConflictCount, int Ahead, int Behind, string LastSubject, long LastTimestamp,
+    bool NeedsTrust = false, string? DubiousDirectory = null);
 
 public sealed partial class Repository
 {
@@ -567,6 +568,11 @@ public sealed partial class Repository
             int dirty = snap.Changes.Select(c => c.Path).Distinct(StringComparer.Ordinal).Count();
             int conflicts = snap.Changes.Count(c => c.Conflict);
             return new(repo.Root, true, snap.Branch, dirty, conflicts, ahead, behind, subject, ts);
+        }
+        catch (DubiousOwnershipException ex)
+        {
+            return new(Path.TrimEndingDirectorySeparator(Path.GetFullPath(root)), false, "", 0, 0, 0, 0, "", 0,
+                NeedsTrust: true, DubiousDirectory: ex.RepositoryPath);
         }
         catch (Exception e) when (e is IOException or FileNotFoundException or System.ComponentModel.Win32Exception or UnauthorizedAccessException)
         {

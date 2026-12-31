@@ -112,6 +112,7 @@ public sealed partial class MainWindow
             foreach (var p in tabs)
             {
                 try { await (await Repository.Open(p.Root, lifetime.Token)).Fetch(lifetime.Token); }
+                catch (DubiousOwnershipException) { failures.Add(p.Name + "  " + T("需要信任目录（请点击仓库打开并信任）", "Trust required (open repository to trust)")); }
                 catch (Exception ex) { failures.Add(p.Name + "  " + ex.Message); }
             }
             if (repo != null) await Load(repo);
@@ -213,7 +214,104 @@ public sealed partial class MainWindow
 
     private Task Appearance() => OpenSettings();
 
-    private async Task Switch(string root) => await Load(await Repository.Open(root, lifetime.Token));
+    private static string FormatDubiousOwnershipNotice(DubiousOwnershipException ex)
+    {
+        var displayPath = GitSafeDirectory.FormatDisplayPath(ex.RepositoryPath);
+        return T($"Git 检测到目录所有权不一致，需要信任后才能打开：{displayPath}",
+            $"Git blocked access due to dubious ownership. Open the repository to trust it: {displayPath}");
+    }
+
+    private async Task<bool> ConfirmTrustRepositoryDialogAsync(DubiousOwnershipException ex)
+    {
+        if (Shell.XamlRoot == null) return false;
+        var dark = IsDark;
+        var displayPath = GitSafeDirectory.FormatDisplayPath(ex.RepositoryPath);
+        var commandPreview = $"git config --global --add safe.directory \"{ex.SafeDirectoryEntry}\"";
+
+        var dialog = new ContentDialog
+        {
+            PrimaryButtonText = T("信任并打开", "Trust and Open"),
+            CloseButtonText = T("取消", "Cancel"),
+            DefaultButton = ContentDialogButton.Primary
+        };
+        ConfigureSheetDialog(dialog, 520);
+
+        var subtitle = ex.IsWslPath
+            ? T("Git for Windows 访问 WSL 文件系统时，Linux 文件所有者与当前 Windows 账号不同，需确认信任后才能打开。",
+                "When Git for Windows accesses WSL paths, the Linux file owner differs from your Windows account. Confirm trust to open this repository.")
+            : T("Git 检测到该目录的所有者与当前系统账号不一致，为避免执行不安全的仓库配置，需要确认信任后才能打开。",
+                "Git detected that this directory is owned by a different account. Confirm trust to allow Git operations here.");
+
+        var pathText = new TextBlock
+        {
+            Text = displayPath,
+            FontFamily = GitXPalette.MonoFont,
+            FontSize = 12,
+            Foreground = GitXPalette.TextPrimary(dark),
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
+        };
+        var commandText = new TextBlock
+        {
+            Text = commandPreview,
+            FontFamily = GitXPalette.MonoFont,
+            FontSize = 11.5,
+            Foreground = GitXPalette.TextSecondary(dark),
+            TextWrapping = TextWrapping.Wrap,
+            IsTextSelectionEnabled = true
+        };
+        var warningBanner = SheetWarningBanner(out var warningText);
+        SetSheetWarning(warningBanner, warningText,
+            T("仅在你信任该仓库来源及目录内容时继续操作。此配置会写入当前用户的全局 Git 配置。",
+                "Proceed only if you trust this repository and its contents. This writes to your global Git configuration."));
+
+        var root = new StackPanel { Spacing = 12, MinWidth = 480 };
+        root.Children.Add(SheetHeader(
+            T("需要信任此仓库目录", "Trust This Repository Directory?"),
+            subtitle,
+            "\uE72E",
+            Color.FromArgb(255, 0xD9, 0x77, 0x06)));
+        root.Children.Add(SheetCard(
+            SheetFieldRow(T("仓库目录", "Repository Directory"), pathText),
+            SheetFieldRow(T("将写入的 Git 安全配置", "Git Configuration to Add"), commandText)));
+        root.Children.Add(warningBanner);
+        dialog.Content = root;
+
+        return await dialog.ShowAsync() == ContentDialogResult.Primary;
+    }
+
+    private async Task<Repository?> OpenRepositoryWithTrustPromptAsync(string root)
+    {
+        try
+        {
+            return await Repository.Open(root, lifetime.Token);
+        }
+        catch (DubiousOwnershipException ex)
+        {
+            if (Shell.XamlRoot == null)
+            {
+                Notice.Text = FormatDubiousOwnershipNotice(ex);
+                return null;
+            }
+            if (!await ConfirmTrustRepositoryDialogAsync(ex))
+            {
+                Notice.Text = T("已取消打开未信任的仓库目录。", "Cancelled opening untrusted repository directory.");
+                return null;
+            }
+            await GitSafeDirectory.TrustDirectoryAsync(ex.SafeDirectoryEntry, lifetime.Token);
+            var opened = await Repository.Open(root, lifetime.Token);
+            var displayPath = GitSafeDirectory.FormatDisplayPath(ex.RepositoryPath);
+            Notice.Text = T($"已将目录加入 Git 安全列表：{displayPath}",
+                $"Added directory to Git safe.directory: {displayPath}");
+            return opened;
+        }
+    }
+
+    private async Task Switch(string root)
+    {
+        if (await OpenRepositoryWithTrustPromptAsync(root) is not { } opened) return;
+        await Load(opened);
+    }
 
     private static readonly HashSet<MainWindow> ExtraWindows = [];
     private async Task NewWindow(string? root = null)

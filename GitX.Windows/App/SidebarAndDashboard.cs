@@ -265,13 +265,11 @@ public sealed partial class MainWindow
                 {
                     Entry(gMenu, T("打开仓库到此分组…", "Add repository to group…"), async () =>
                     {
-                        if (await Folder() is string f)
-                        {
-                            var proj = State.Remember(f);
-                            proj.Group = key;
-                            Save();
-                            await Switch(f);
-                        }
+                        if (await Folder() is not string f) return;
+                        if (await OpenRepositoryWithTrustPromptAsync(f) is not { } opened) return;
+                        State.Remember(opened.Root).Group = key;
+                        await Load(opened);
+                        Save();
                     });
                     Entry(gMenu, T("重命名分组…", "Rename group…"), () => RenameGroupDialog(key));
                     gMenu.Items.Add(new MenuFlyoutSeparator());
@@ -306,13 +304,17 @@ public sealed partial class MainWindow
                     FontWeight = active ? Microsoft.UI.Text.FontWeights.SemiBold : Microsoft.UI.Text.FontWeights.Normal,
                     Foreground = GitXPalette.TextPrimary(dark), TextTrimming = TextTrimming.CharacterEllipsis
                 });
-                var sub = summary == null ? "…" : (!summary.Available ? T("路径失效", "Missing") : summary.Branch);
+                var sub = summary == null ? "…"
+                    : summary.NeedsTrust ? T("需信任目录", "Trust required")
+                    : (!summary.Available ? T("路径失效", "Missing") : summary.Branch);
                 if (duplicateNames.Contains(p.Name) && ParentFolderName(p.Root) is { Length: > 0 } parent)
                     sub = $"{parent} · {sub}";
                 text.Children.Add(new TextBlock
                 {
                     Text = sub, FontSize = UI.Detail(10.5),
-                    Foreground = summary is { Available: false } ? GitXPalette.ChangeBrush('U', dark) : GitXPalette.TextSecondary(dark),
+                    Foreground = summary is { NeedsTrust: true } ? GitXPalette.GetBrush(Color.FromArgb(255, 0xD9, 0x77, 0x06))
+                        : summary is { Available: false } ? GitXPalette.ChangeBrush('U', dark)
+                        : GitXPalette.TextSecondary(dark),
                     TextTrimming = TextTrimming.CharacterEllipsis
                 });
                 Grid.SetColumn(text, 1);
@@ -388,7 +390,7 @@ public sealed partial class MainWindow
         int totalRepos = State.Projects.Count;
         int dirtyRepos = State.Projects.Count(p => repoSummaries.TryGetValue(p.Root, out var s) && s.Available && s.DirtyCount > 0);
         int aheadRepos = State.Projects.Count(p => repoSummaries.TryGetValue(p.Root, out var s) && s.Available && s.Ahead > 0);
-        int missingRepos = State.Projects.Count(p => repoSummaries.TryGetValue(p.Root, out var s) && !s.Available);
+        int missingRepos = State.Projects.Count(p => repoSummaries.TryGetValue(p.Root, out var s) && !s.Available && !s.NeedsTrust);
         int todayCommits = dashboardStats?.Days.GetValueOrDefault(dashboardStats.Today) ?? 0;
         var streak = dashboardStats?.Streaks() ?? (Current: 0, Longest: 0);
         int yearCommits = dashboardStats?.Days.Values.Sum() ?? 0;
@@ -455,6 +457,7 @@ public sealed partial class MainWindow
             foreach (var p in State.Projects.ToArray())
             {
                 try { await (await Repository.Open(p.Root, lifetime.Token)).Fetch(lifetime.Token); }
+                catch (DubiousOwnershipException) { fails.Add($"{p.Name}: " + T("需要信任目录（请点击仓库打开并信任）", "Trust required (open repository to trust)")); }
                 catch (Exception ex) { fails.Add($"{p.Name}: {ex.Message}"); }
             }
             await RefreshDashboardDataAsync(true);
@@ -463,7 +466,7 @@ public sealed partial class MainWindow
         if (missingRepos > 0)
             heroActions.Children.Add(HeroBtn(T($"清理失效 ({missingRepos})", $"Clean missing ({missingRepos})"), async () =>
             {
-                var missing = State.Projects.Where(p => repoSummaries.TryGetValue(p.Root, out var s) && !s.Available).ToList();
+                var missing = State.Projects.Where(p => repoSummaries.TryGetValue(p.Root, out var s) && !s.Available && !s.NeedsTrust).ToList();
                 if (!await Ask(T("移除失效仓库？", "Remove missing repositories?"), Note(string.Join("\n", missing.Select(m => m.Root))))) return;
                 foreach (var m in missing)
                 {
@@ -663,7 +666,7 @@ public sealed partial class MainWindow
                 repoSummaries.TryGetValue(p.Root, out var s);
                 if (dashboardFilter == "dirty" && !(s is { Available: true, DirtyCount: > 0 })) return false;
                 if (dashboardFilter == "ahead" && !(s is { Available: true, Ahead: > 0 })) return false;
-                if (dashboardFilter == "missing" && !(s is { Available: false })) return false;
+                if (dashboardFilter == "missing" && !(s is { Available: false, NeedsTrust: false })) return false;
                 var q = dashboardQuery.Trim();
                 return q.Length == 0 || p.Name.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || p.Group.Contains(q, StringComparison.OrdinalIgnoreCase)
@@ -740,6 +743,7 @@ public sealed partial class MainWindow
             cardContent.Children.Add(head);
 
             var msg = s == null ? T("正在读取仓库状态…", "Loading status…")
+                : s.NeedsTrust ? T("Git 检测到目录所有权不一致，点击打开并信任", "Git ownership check blocked access — click to trust and open")
                 : !s.Available ? T("仓库目录不存在或无访问权限", "Directory missing or inaccessible")
                 : s.LastSubject.Length > 0 ? s.LastSubject : T("暂无提交记录", "No commits yet");
             cardContent.Children.Add(new TextBlock
@@ -752,7 +756,10 @@ public sealed partial class MainWindow
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
             footer.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             var pills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
-            if (s is { Available: false })
+            if (s is { NeedsTrust: true })
+                pills.Children.Add(GitXPalette.CreatePillBadge(T("需信任", "Trust required"),
+                    Color.FromArgb(255, 0xD9, 0x77, 0x06), Color.FromArgb(30, 0xF5, 0x9E, 0x0B), 10.5));
+            else if (s is { Available: false })
                 pills.Children.Add(GitXPalette.CreatePillBadge(T("路径失效", "Missing"),
                     Color.FromArgb(255, 0xEF, 0x44, 0x44), Color.FromArgb(30, 0xEF, 0x44, 0x44), 10.5));
             else if (s != null)

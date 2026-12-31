@@ -93,9 +93,14 @@ internal static class Commands
         var (exitCode, stdout, stderr) = await RunWithResult(executable, directory, args, token, input, limit, network, extraEnv)
             .ConfigureAwait(false);
         if (exitCode != 0 && !(allowDifference && exitCode == 1))
+        {
+            if (!string.IsNullOrWhiteSpace(stderr)
+                && GitSafeDirectory.TryParseError(stderr, directory, out var repoPath, out var safeEntry))
+                throw new DubiousOwnershipException(repoPath, safeEntry, stderr.Trim());
             throw new IOException(string.IsNullOrWhiteSpace(stderr)
                 ? $"{Path.GetFileName(executable)} ({exitCode})"
                 : network ? GitCredentials.Message(stderr.Trim()) : stderr.Trim());
+        }
         return stdout;
     }
 
@@ -162,8 +167,13 @@ internal static class Commands
             await Task.WhenAll(error, process.WaitForExitAsync(token)).ConfigureAwait(false);
             token.ThrowIfCancellationRequested();
             if (process.ExitCode != 0)
+            {
+                if (!string.IsNullOrWhiteSpace(error.Result)
+                    && GitSafeDirectory.TryParseError(error.Result, directory, out var repoPath, out var safeEntry))
+                    throw new DubiousOwnershipException(repoPath, safeEntry, error.Result.Trim());
                 throw new IOException(string.IsNullOrWhiteSpace(error.Result)
                     ? $"{Path.GetFileName(executable)} ({process.ExitCode})" : error.Result.Trim());
+            }
             return (memory.ToArray(), false);
         }
         catch
