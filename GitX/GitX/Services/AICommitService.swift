@@ -56,7 +56,8 @@ enum AICommitService {
         diff: String,
         config: AIConfig,
         language: AppLanguage = L10n.current,
-        explicitLanguage: Bool = false
+        explicitLanguage: Bool = false,
+        session: URLSession = .shared
     ) async throws -> String {
         guard config.isEnabled else { throw AICommitError.disabled }
         let trimmedDiff = diff.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -65,19 +66,22 @@ enum AICommitService {
         return try await sendChatCompletion(
             config: config,
             systemPrompt: config.systemPrompt,
-            userPrompt: commitUserPrompt(for: trimmedDiff, language: language, explicitLanguage: explicitLanguage)
+            userPrompt: commitUserPrompt(for: trimmedDiff, language: language, explicitLanguage: explicitLanguage),
+            session: session
         )
     }
 
     static func testConnection(
         config: AIConfig,
-        language: AppLanguage = L10n.current
+        language: AppLanguage = L10n.current,
+        session: URLSession = .shared
     ) async throws -> String {
         let prompts = connectionTestPrompts(for: language)
         let reply = try await sendChatCompletion(
             config: config,
             systemPrompt: prompts.system,
-            userPrompt: prompts.user
+            userPrompt: prompts.user,
+            session: session
         )
         return reply
     }
@@ -85,7 +89,8 @@ enum AICommitService {
     private static func sendChatCompletion(
         config: AIConfig,
         systemPrompt: String,
-        userPrompt: String
+        userPrompt: String,
+        session: URLSession = .shared
     ) async throws -> String {
         guard !config.model.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { throw AICommitError.missingModel }
         var request = try makeRequest(config: config, resource: "/chat/completions")
@@ -102,7 +107,7 @@ enum AICommitService {
         ]
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
 
-        let (data, statusCode) = try await response(for: request, session: .shared)
+        let (data, statusCode) = try await response(for: request, session: session)
         return try parseContent(from: data, statusCode: statusCode, apiKey: authorizationKey(config))
     }
 

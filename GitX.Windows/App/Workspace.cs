@@ -6,6 +6,7 @@ using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Windows.Storage.Pickers;
 using Windows.System;
+using Windows.UI;
 using WinRT.Interop;
 
 namespace GitX.Desktop;
@@ -142,7 +143,7 @@ public sealed partial class MainWindow
                 if (sub.Items.Count > 0) more.Items.Add(sub);
             }
             more.Items.Add(new MenuFlyoutSeparator());
-            Entry(more, T("修改名称和分组", "Rename and group"), EditProject);
+            Entry(more, T("仓库设置（名称、分组与 AI 隐私）…", "Repository settings…"), EditProject);
             Entry(more, T("在新窗口打开", "Open in new window"), () => NewWindow(repo.Root));
             AddExternalAppMenuItems(more, repo.Root);
             more.Items.Add(new MenuFlyoutSeparator());
@@ -350,6 +351,7 @@ public sealed partial class MainWindow
 
     private async Task EditProjectDialog(Project p)
     {
+        bool zh = Assistant.IsChineseLanguage(State.Language);
         var alias = new TextBox { Header = T("名称", "Name"), Text = p.Name, CornerRadius = new CornerRadius(8) };
         var groups = AllGroupNames();
         var groupItems = new[] { T("未分组", "Ungrouped") }.Concat(groups).ToArray();
@@ -363,7 +365,81 @@ public sealed partial class MainWindow
             PlaceholderText = T("留空则使用上方选择", "Leave blank to use selection above"),
             CornerRadius = new CornerRadius(8)
         };
-        if (!await Ask(T("仓库设置", "Repository settings"), Form(alias, groupCombo, newGroup))) return;
+
+        // Per-repository AI service profile & privacy exclusions (P2-A-03 / P0-A-04)
+        var profileOptions = new List<string> { T("跟随全局配置", "Follow Global Config") };
+        foreach (var prof in State.AIProfiles)
+            profileOptions.Add($"{prof.Name} ({prof.Model})");
+        var currentBound = (p.AIProfileName ?? "").Trim();
+        int boundIdx = currentBound.Length == 0
+            ? 0
+            : State.AIProfiles.FindIndex(prof => string.Equals(prof.Name, currentBound, StringComparison.OrdinalIgnoreCase)) + 1;
+        bool boundMissing = currentBound.Length > 0 && boundIdx == 0;
+        var aiProfileCombo = Choices(T("仓库 AI 服务配置", "Repository AI Profile"), profileOptions.ToArray(), Math.Max(0, boundIdx));
+        if (boundMissing)
+        {
+            aiProfileCombo.SelectedIndex = -1;
+            aiProfileCombo.PlaceholderText = T($"已失效：{currentBound}", $"Missing: {currentBound}");
+        }
+        var aiMissingNote = boundMissing
+            ? new TextBlock
+            {
+                Text = T($"原绑定配置「{currentBound}」已被删除，请重新选择或显式选择跟随全局。",
+                         $"Bound profile \"{currentBound}\" was deleted. Pick another or explicitly select Global."),
+                FontSize = 11,
+                Foreground = new SolidColorBrush(Color.FromArgb(255, 0xDC, 0x26, 0x26)),
+                TextWrapping = TextWrapping.Wrap
+            }
+            : null;
+
+        var detected = AIPrivacyRules.DetectRootIgnoreFiles(p.Root);
+        var detectedRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+        detectedRow.Children.Add(new TextBlock
+        {
+            Text = T("仓库忽略文件：", "Repo ignore files:"),
+            FontSize = 11,
+            Foreground = GitXPalette.TextSecondary(IsDark),
+            VerticalAlignment = VerticalAlignment.Center
+        });
+        foreach (var (fileName, exists) in detected)
+        {
+            var fg = exists ? Color.FromArgb(255, 0x05, 0x96, 0x69) : GitXPalette.TextSecondary(IsDark).Color;
+            var bg = exists ? Color.FromArgb(28, 0x10, 0xB9, 0x81) : GitXPalette.PillBrush(IsDark).Color;
+            detectedRow.Children.Add(GitXPalette.CreatePillBadge(exists ? $"{fileName} ✓" : fileName, fg, bg, 10.5));
+        }
+
+        var aiExcludeBox = new TextBox
+        {
+            Header = T("本仓库额外 AI 排除规则（每行一条）", "Repository Extra AI Exclusion Rules"),
+            Text = p.AIExcludePatterns ?? "",
+            AcceptsReturn = true,
+            TextWrapping = TextWrapping.Wrap,
+            FontFamily = new FontFamily("Consolas"),
+            FontSize = 11.5,
+            MinHeight = 84,
+            MaxHeight = 130,
+            CornerRadius = new CornerRadius(8)
+        };
+        var addPresetBtn = new Button
+        {
+            Content = T("填入常用敏感规则", "Add Common Patterns"),
+            FontSize = 11,
+            Padding = new Thickness(9, 4, 9, 4),
+            CornerRadius = new CornerRadius(8),
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        addPresetBtn.Click += (_, _) =>
+        {
+            aiExcludeBox.Text = AIPrivacyPreset.AppendCommonSensitivePatterns(aiExcludeBox.Text);
+        };
+
+        var controls = new List<UIElement> { alias, groupCombo, newGroup, aiProfileCombo };
+        if (aiMissingNote != null) controls.Add(aiMissingNote);
+        controls.Add(detectedRow);
+        controls.Add(aiExcludeBox);
+        controls.Add(addPresetBtn);
+
+        if (!await Ask(T("仓库设置", "Repository settings"), Form(controls.ToArray()))) return;
         p.Alias = alias.Text.Trim();
         var typedGroup = newGroup.Text.Trim();
         if (typedGroup.Length > 0)
@@ -375,6 +451,13 @@ public sealed partial class MainWindow
         {
             p.Group = groupCombo.SelectedIndex > 0 ? groups[groupCombo.SelectedIndex - 1] : "";
         }
+        if (aiProfileCombo.SelectedIndex == 0)
+            p.AIProfileName = "";
+        else if (aiProfileCombo.SelectedIndex > 0)
+            p.AIProfileName = State.AIProfiles[aiProfileCombo.SelectedIndex - 1].Name;
+        p.AIExcludePatterns = aiExcludeBox.Text ?? "";
+        _ = zh;
+
         if (repo != null && string.Equals(repo.Root, p.Root, StringComparison.OrdinalIgnoreCase))
         {
             RepoName.Text = p.Name;

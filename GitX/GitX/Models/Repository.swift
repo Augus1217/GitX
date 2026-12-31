@@ -24,6 +24,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
     var isPinned: Bool
     var iconFileName: String?
     var parentRepositoryId: UUID? = nil
+    var aiProfileName: String? = nil
+    var aiExcludePatterns: String = ""
 
     var isLinkedWorktree: Bool { parentRepositoryId != nil }
 
@@ -37,6 +39,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         case isPinned
         case iconFileName
         case parentRepositoryId
+        case aiProfileName
+        case aiExcludePatterns
     }
 
     init(
@@ -48,7 +52,9 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         addedAt: Date = Date(),
         isPinned: Bool = false,
         iconFileName: String? = nil,
-        parentRepositoryId: UUID? = nil
+        parentRepositoryId: UUID? = nil,
+        aiProfileName: String? = nil,
+        aiExcludePatterns: String = ""
     ) {
         self.id = id
         self.name = name
@@ -59,6 +65,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = isPinned
         self.iconFileName = iconFileName
         self.parentRepositoryId = parentRepositoryId
+        self.aiProfileName = aiProfileName
+        self.aiExcludePatterns = aiExcludePatterns
     }
 
     init(from decoder: Decoder) throws {
@@ -73,6 +81,8 @@ struct SavedRepository: Identifiable, Codable, Hashable, Sendable {
         self.isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
         self.iconFileName = try container.decodeIfPresent(String.self, forKey: .iconFileName)
         self.parentRepositoryId = try container.decodeIfPresent(UUID.self, forKey: .parentRepositoryId)
+        self.aiProfileName = try container.decodeIfPresent(String.self, forKey: .aiProfileName)
+        self.aiExcludePatterns = try container.decodeIfPresent(String.self, forKey: .aiExcludePatterns) ?? ""
     }
 
     static func stableAccentIndex(for seed: String) -> Int {

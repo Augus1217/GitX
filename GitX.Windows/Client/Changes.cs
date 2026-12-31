@@ -150,17 +150,18 @@ public sealed partial class Repository
     public async Task<string> Patch(IEnumerable<Change> selection, bool staged = false, bool binary = true)
     {
         var files = selection.ToArray();
+        if (files.Length == 0) return "";
         var patch = new StringBuilder();
         var tracked = files.Where(c => c.Code != '?').ToArray();
         string[] options = [.. (binary ? new[] { "--binary" } : Array.Empty<string>()), "--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/"];
         if (tracked.Length > 0)
         {
             string[] basis = staged || (await Status(default)).Unborn ? ["--cached"] : ["HEAD"];
-            patch.Append(await Git(["diff", .. options, .. basis, "--", .. Paths(tracked)], default));
+            patch.Append(await Git(["--literal-pathspecs", "diff", .. options, .. basis, "--", .. Paths(tracked)], default));
         }
         if (!staged)
             foreach (var c in files.Where(c => c.Code == '?'))
-                patch.Append(await Git(["diff", "--no-index", .. options, "--", "/dev/null", c.Path], default, allowDifference: true));
+                patch.Append(await Git(["--literal-pathspecs", "diff", "--no-index", .. options, "--", "/dev/null", c.Path], default, allowDifference: true));
         if (patch.ToString().Contains('\uFFFD')) throw new InvalidDataException("仅支持 UTF-8 补丁。 / UTF-8 patches only.");
         return patch.ToString();
     }

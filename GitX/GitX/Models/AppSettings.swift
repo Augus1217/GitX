@@ -146,6 +146,8 @@ struct AppSettings: Codable, Equatable, Sendable {
     var fixedRepoAccentIndex: Int = GitXTheme.defaultFixedAccentIndex
     var aiConfig: AIConfig = AIConfig()
     var aiProfiles: [AIProfile] = []
+    var aiExcludePatterns: String = ""
+    var confirmAISendPreview: Bool = true
     var interfaceLayout = InterfaceLayout()
     var showCompactDashboard: Bool = false
     var autoRefreshEnabled: Bool = true
@@ -197,6 +199,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         repoAccentMode: RepoAccentColorMode = .perRepository,
         fixedRepoAccentIndex: Int = GitXTheme.defaultFixedAccentIndex,
         aiConfig: AIConfig? = nil,
+        aiExcludePatterns: String = "",
+        confirmAISendPreview: Bool = true,
         showCompactDashboard: Bool = false,
         autoRefreshEnabled: Bool = true,
         autoCheckUpdates: Bool = true,
@@ -212,6 +216,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         self.repoAccentMode = repoAccentMode
         self.fixedRepoAccentIndex = GitXTheme.normalizedAccentIndex(fixedRepoAccentIndex)
         self.aiConfig = aiConfig ?? AIConfig()
+        self.aiExcludePatterns = aiExcludePatterns
+        self.confirmAISendPreview = confirmAISendPreview
         self.followsSystemLanguage = language == nil
         self.showCompactDashboard = showCompactDashboard
         self.autoRefreshEnabled = autoRefreshEnabled
@@ -232,6 +238,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         case fixedRepoAccentIndex
         case aiConfig
         case aiProfiles
+        case aiExcludePatterns
+        case confirmAISendPreview
         case interfaceLayout
         case showCompactDashboard
         case autoRefreshEnabled
@@ -262,6 +270,8 @@ struct AppSettings: Codable, Equatable, Sendable {
         followsSystemLanguage = try container.decodeIfPresent(Bool.self, forKey: .followsSystemLanguage) ?? false
         aiCommitLanguage = try container.decodeIfPresent(AppLanguage.self, forKey: .aiCommitLanguage)
         self.aiProfiles = try container.decodeIfPresent([AIProfile].self, forKey: .aiProfiles) ?? []
+        self.aiExcludePatterns = try container.decodeIfPresent(String.self, forKey: .aiExcludePatterns) ?? ""
+        self.confirmAISendPreview = try container.decodeIfPresent(Bool.self, forKey: .confirmAISendPreview) ?? true
         interfaceLayout = (try? container.decode(InterfaceLayout.self, forKey: .interfaceLayout)) ?? InterfaceLayout()
         self.showCompactDashboard = try container.decodeIfPresent(Bool.self, forKey: .showCompactDashboard) ?? false
         self.autoRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true

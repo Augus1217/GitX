@@ -1433,6 +1433,42 @@ final class AppStore {
         showToast(L10n.t("已恢复「\(repo.name)」的默认图标", "Reset icon for \"\(repo.name)\""))
     }
 
+    // MARK: - Per-Repository AI Service & Privacy
+
+    func repository(withId repoId: UUID) -> SavedRepository? {
+        repositories.first(where: { $0.id == repoId })
+    }
+
+    func updateRepositoryAISettings(for repoId: UUID, aiProfileName: String?, aiExcludePatterns: String) {
+        guard let idx = repositories.firstIndex(where: { $0.id == repoId }) else { return }
+        let trimmedProfile = aiProfileName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        repositories[idx].aiProfileName = (trimmedProfile?.isEmpty == false) ? trimmedProfile : nil
+        repositories[idx].aiExcludePatterns = aiExcludePatterns
+        workspaceCache[repoId]?.repository = repositories[idx]
+        saveCatalog()
+    }
+
+    func setRepositoryAIProfile(for repoId: UUID, profileName: String?) {
+        guard let idx = repositories.firstIndex(where: { $0.id == repoId }) else { return }
+        let trimmedProfile = profileName?.trimmingCharacters(in: .whitespacesAndNewlines)
+        repositories[idx].aiProfileName = (trimmedProfile?.isEmpty == false) ? trimmedProfile : nil
+        workspaceCache[repoId]?.repository = repositories[idx]
+        saveCatalog()
+    }
+
+    func repositoriesUsingAIProfile(named profileName: String) -> [SavedRepository] {
+        let trimmed = profileName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return [] }
+        return repositories.filter { $0.aiProfileName?.trimmingCharacters(in: .whitespacesAndNewlines) == trimmed }
+    }
+
+    func resolvedAIService(for repoId: UUID) -> ResolvedAIService {
+        if let repo = repository(withId: repoId) {
+            return settings.resolvedAIService(for: repo)
+        }
+        return settings.resolvedAIService(forProfileName: nil)
+    }
+
     func chooseRepositoryIconPanel(for repoId: UUID) {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true

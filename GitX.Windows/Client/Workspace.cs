@@ -23,6 +23,8 @@ public sealed partial class Project
     public string Alias { get; set; } = "";
     public bool Pinned { get; set; }
     public string Draft { get; set; } = "";
+    public string AIProfileName { get; set; } = "";
+    public string AIExcludePatterns { get; set; } = "";
     public string HistoryFocus { get; set; } = "both";
     public double? HistoryGraphFraction { get; set; }
     public double? HistoryFileListWidth { get; set; }
@@ -81,6 +83,8 @@ public sealed class WorkspaceState
     public HashSet<string> CollapsedGroups { get; init; } = [];
     public Assistant Assistant { get; set; } = new();
     public List<AIProfile> AIProfiles { get; init; } = [];
+    public string AIExcludePatterns { get; set; } = "";
+    public bool ConfirmAISendPreview { get; set; } = true;
     public bool CheckUpdates { get; set; } = true;
     public bool AutoRefresh { get; set; } = true;
     public bool ConfirmFilteredCommit { get; set; } = true;
@@ -243,6 +247,35 @@ public sealed class WorkspaceState
         AIProfiles.RemoveAll(p => string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase));
     }
 
+    public Project[] ProjectsUsingAIProfile(string name)
+    {
+        var trimmed = (name ?? "").Trim();
+        if (trimmed.Length == 0) return [];
+        return Projects
+            .Where(p => string.Equals((p.AIProfileName ?? "").Trim(), trimmed, StringComparison.OrdinalIgnoreCase))
+            .ToArray();
+    }
+
+    public ResolvedAssistantService ResolveAssistant(Project? project)
+    {
+        var boundName = (project?.AIProfileName ?? "").Trim();
+        if (boundName.Length == 0)
+            return new ResolvedAssistantService(ResolvedAssistantStatus.Global, Assistant, CurrentAIProfile()?.Name, null);
+
+        var matched = AIProfiles.FirstOrDefault(p => string.Equals(p.Name, boundName, StringComparison.OrdinalIgnoreCase));
+        if (matched == null)
+            return new ResolvedAssistantService(ResolvedAssistantStatus.MissingRepositoryProfile, null, null, boundName);
+
+        var scoped = new Assistant
+        {
+            Endpoint = matched.Endpoint,
+            Model = matched.Model,
+            ApiKey = matched.ApiKey,
+            Prompt = Assistant.Prompt
+        };
+        return new ResolvedAssistantService(ResolvedAssistantStatus.RepositoryProfile, scoped, matched.Name, null);
+    }
+
     public void AddGroup(string name)
     {
         var trimmed = name.Trim();
@@ -360,6 +393,8 @@ public sealed class WorkspaceState
                 Prompt = Assistant.Prompt
             },
             AIProfiles = AIProfiles.Select(p => p with { ApiKey = SecretStore.Protect(p.ApiKey) }).ToList(),
+            AIExcludePatterns = AIExcludePatterns ?? "",
+            ConfirmAISendPreview = ConfirmAISendPreview,
             CheckUpdates = CheckUpdates,
             AutoRefresh = AutoRefresh,
             ConfirmFilteredCommit = ConfirmFilteredCommit,

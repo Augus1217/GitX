@@ -45,6 +45,7 @@ public sealed partial class MainWindow
         string modelFilter = "";
         string? modelLoadError = null;
         string profileNameDraft = "";
+        string? pendingDeleteProfileName = null;
         bool dialogClosed = false;
 
         // Editable AI draft state preserved across tab/theme/language re-renders.
@@ -766,9 +767,12 @@ public sealed partial class MainWindow
                     Render();
                 };
 
+                var affectedOnCurrent = currentProfile != null ? State.ProjectsUsingAIProfile(currentProfile.Name) : [];
+                bool confirmingDelete = currentProfile != null
+                    && string.Equals(pendingDeleteProfileName, currentProfile.Name, StringComparison.OrdinalIgnoreCase);
                 var deleteProfileBtn = new Button
                 {
-                    Content = T("删除", "Delete"),
+                    Content = confirmingDelete ? T("确认删除", "Confirm Delete") : T("删除", "Delete"),
                     IsEnabled = currentProfile != null,
                     FontSize = 11.5, Padding = new Thickness(10, 5, 10, 5), CornerRadius = new CornerRadius(8),
                     Foreground = currentProfile != null ? new SolidColorBrush(Color.FromArgb(255, 0xDC, 0x26, 0x26)) : GitXPalette.TextSecondary(dark)
@@ -776,6 +780,13 @@ public sealed partial class MainWindow
                 deleteProfileBtn.Click += (_, _) =>
                 {
                     if (currentProfile == null) return;
+                    if (affectedOnCurrent.Length > 0 && !confirmingDelete)
+                    {
+                        pendingDeleteProfileName = currentProfile.Name;
+                        Render();
+                        return;
+                    }
+                    pendingDeleteProfileName = null;
                     State.DeleteAIProfile(currentProfile.Name);
                     aiEndpoint = State.Assistant.Endpoint;
                     aiModel = State.Assistant.Model;
@@ -837,10 +848,32 @@ public sealed partial class MainWindow
                 Grid.SetColumn(saveProfileBtn, 1);
                 profileSaveRow.Children.Add(saveProfileBtn);
 
+                var profileCardRows = new List<UIElement> { profileSelectRow, profileSaveRow };
+                if (confirmingDelete && affectedOnCurrent.Length > 0)
+                {
+                    profileCardRows.Add(new Border
+                    {
+                        Background = new SolidColorBrush(Color.FromArgb(24, 0xEF, 0x44, 0x44)),
+                        BorderBrush = new SolidColorBrush(Color.FromArgb(72, 0xEF, 0x44, 0x44)),
+                        BorderThickness = new Thickness(1),
+                        CornerRadius = new CornerRadius(8),
+                        Padding = new Thickness(10, 6, 10, 6),
+                        Child = new TextBlock
+                        {
+                            Text = T(
+                                $"有 {affectedOnCurrent.Length} 个仓库绑定了此配置；删除后发送会被阻止，需重新选择或恢复跟随全局。再次点击「确认删除」以继续。",
+                                $"{affectedOnCurrent.Length} repositories are bound to this profile; AI requests will be blocked until rebound or switched to Global. Click Confirm Delete again to proceed."),
+                            FontSize = 11,
+                            Foreground = new SolidColorBrush(Color.FromArgb(255, 0xDC, 0x26, 0x26)),
+                            TextWrapping = TextWrapping.Wrap
+                        }
+                    });
+                }
+
                 bodyHost.Children.Add(MakeCard(
                     T("已保存配置", "Saved Profiles"), "\uE77B",
                     Color.FromArgb(255, 0x3B, 0x82, 0xF6),
-                    [profileSelectRow, profileSaveRow]));
+                    profileCardRows));
 
                 // Connection & Model card
                 var presetSeg = SegmentedControl(
@@ -1133,6 +1166,117 @@ public sealed partial class MainWindow
                     T("系统提示词", "System Prompt"), "\uE8A5",
                     Color.FromArgb(255, 0x8A, 0x63, 0xF2),
                     [SettingRow(T("提交信息语言", "Commit language"), null, commitLanguage), promptHeader, promptBox]));
+
+                // Privacy & File Exclusions card (P0-A-04 / G02)
+                var confirmPreviewToggle = new ToggleSwitch
+                {
+                    IsOn = State.ConfirmAISendPreview,
+                    OnContent = "", OffContent = "", MinWidth = 0
+                };
+                confirmPreviewToggle.Toggled += (_, _) =>
+                {
+                    State.ConfirmAISendPreview = confirmPreviewToggle.IsOn;
+                    Save();
+                };
+
+                var autoFilesRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+                autoFilesRow.Children.Add(new TextBlock
+                {
+                    Text = T("自动读取仓库规则：", "Auto-detected repo files:"),
+                    FontSize = 11,
+                    Foreground = GitXPalette.TextSecondary(dark),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+                foreach (var ignoreName in AIPrivacyRules.SupportedIgnoreFileNames)
+                {
+                    autoFilesRow.Children.Add(GitXPalette.CreatePillBadge(
+                        ignoreName,
+                        Color.FromArgb(255, 0x8A, 0x63, 0xF2),
+                        Color.FromArgb(28, 0x8A, 0x63, 0xF2),
+                        10.5));
+                }
+
+                var excludeHeader = new Grid { ColumnSpacing = 8 };
+                excludeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                excludeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                excludeHeader.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+                excludeHeader.Children.Add(new TextBlock
+                {
+                    Text = T("全局额外排除规则", "Global Extra Exclusion Rules"),
+                    FontSize = 12,
+                    FontWeight = Microsoft.UI.Text.FontWeights.Medium,
+                    Foreground = GitXPalette.TextPrimary(dark),
+                    VerticalAlignment = VerticalAlignment.Center
+                });
+
+                var excludeBox = new TextBox
+                {
+                    Text = State.AIExcludePatterns ?? "",
+                    AcceptsReturn = true,
+                    TextWrapping = TextWrapping.Wrap,
+                    FontFamily = new FontFamily("Consolas"),
+                    FontSize = 11.5,
+                    MinHeight = 90,
+                    MaxHeight = 140,
+                    CornerRadius = new CornerRadius(8)
+                };
+                excludeBox.TextChanged += (_, _) =>
+                {
+                    State.AIExcludePatterns = excludeBox.Text;
+                    Save();
+                };
+
+                var addCommonBtn = new Button
+                {
+                    Content = T("填入常用敏感规则", "Add Common Patterns"),
+                    FontSize = 11,
+                    Padding = new Thickness(9, 4, 9, 4),
+                    CornerRadius = new CornerRadius(8)
+                };
+                addCommonBtn.Click += (_, _) =>
+                {
+                    excludeBox.Text = AIPrivacyPreset.AppendCommonSensitivePatterns(excludeBox.Text);
+                };
+                Grid.SetColumn(addCommonBtn, 1);
+                excludeHeader.Children.Add(addCommonBtn);
+
+                var clearExcludeBtn = new Button
+                {
+                    Content = T("清空", "Clear"),
+                    FontSize = 11,
+                    Padding = new Thickness(9, 4, 9, 4),
+                    CornerRadius = new CornerRadius(8)
+                };
+                clearExcludeBtn.Click += (_, _) =>
+                {
+                    excludeBox.Text = "";
+                };
+                Grid.SetColumn(clearExcludeBtn, 2);
+                excludeHeader.Children.Add(clearExcludeBtn);
+
+                var privacyHint = new TextBlock
+                {
+                    Text = T(
+                        "每行一条 gitignore 风格规则（如 .env、*.key、secrets/）。优先级：全局规则 < 仓库忽略文件 < 仓库专属规则。路径过滤无法识别普通源码中的密钥内容。",
+                        "One gitignore-style pattern per line (e.g. .env, *.key, secrets/). Priority: global < repo ignore files < repo rules. Path filtering cannot detect secrets inside source code."),
+                    FontSize = 10.5,
+                    Foreground = GitXPalette.TextSecondary(dark),
+                    TextWrapping = TextWrapping.Wrap
+                };
+
+                bodyHost.Children.Add(MakeCard(
+                    T("隐私与发送范围控制", "Privacy & File Exclusions"), "\uE72E",
+                    Color.FromArgb(255, 0x8A, 0x63, 0xF2),
+                    [
+                        SettingRow(
+                            T("发送给 AI 前核对范围与内容", "Review scope and content before sending"),
+                            T("每次请求前确认目标服务、待发文件与实际 Diff。关闭后隐私排除规则仍会生效。", "Confirm target service, files, and diff before each request. Privacy exclusions always stay active."),
+                            confirmPreviewToggle),
+                        autoFilesRow,
+                        excludeHeader,
+                        excludeBox,
+                        privacyHint
+                    ]));
             }
         }
 

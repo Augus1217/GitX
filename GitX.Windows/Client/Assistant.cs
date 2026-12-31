@@ -170,12 +170,114 @@ public sealed class Assistant
 
 public sealed partial class Repository
 {
+    public async Task<bool> IsIgnoreCaseEnabledAsync(CancellationToken token)
+    {
+        try
+        {
+            var output = await Git(["config", "--bool", "--get", "core.ignorecase"], token).ConfigureAwait(false);
+            return string.Equals(output.Trim(), "true", StringComparison.OrdinalIgnoreCase);
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }
+
+    public async Task<AssistantPayloadPreview> PrepareAssistantPayloadAsync(
+        WorkspaceState state,
+        Project project,
+        string? list,
+        IReadOnlySet<string>? temporarilyExcludedPaths,
+        CancellationToken token,
+        int maxChars = 12000,
+        bool zh = true)
+    {
+        var current = await Status(token).ConfigureAwait(false);
+        var scopeLabel = list == null
+            ? (zh ? "仅已暂存" : "Staged only")
+            : (list.Length == 0 ? (zh ? "默认变更" : "Default") : list);
+
+        var candidates = current.Changes
+            .Where(c => !c.Conflict && (list == null ? c.Staged : project.GroupOf(c) == list))
+            .ToArray();
+
+        var protectedExcluded = new List<AIExcludedFile>();
+        var nonProtected = new List<Change>();
+        foreach (var c in candidates)
+        {
+            if (project.IsProtected(c))
+            {
+                protectedExcluded.Add(new AIExcludedFile(
+                    c.Path,
+                    c.Original,
+                    c,
+                    new AIPrivacyRuleMatch(
+                        AIPrivacyRuleSourceKind.ProtectedChangelist,
+                        zh ? "保护变更列表" : "Protected changelist",
+                        0,
+                        "",
+                        c.Path)));
+            }
+            else
+            {
+                nonProtected.Add(c);
+            }
+        }
+
+        var ignoreCase = await IsIgnoreCaseEnabledAsync(token).ConfigureAwait(false);
+        var eval = AIPrivacyRules.EvaluateChanges(
+            nonProtected,
+            Root,
+            state.AIExcludePatterns,
+            project.AIExcludePatterns,
+            ignoreCase,
+            zh);
+
+        var includedSet = eval.IncludedPaths.ToHashSet(StringComparer.Ordinal);
+        var includedCandidates = nonProtected.Where(c => includedSet.Contains(c.Path)).ToArray();
+        var activeIncluded = temporarilyExcludedPaths is { Count: > 0 }
+            ? includedCandidates.Where(c => !temporarilyExcludedPaths.Contains(c.Path)).ToArray()
+            : includedCandidates;
+
+        string rawPatch = "";
+        if (activeIncluded.Length > 0)
+            rawPatch = await Patch(activeIncluded, staged: list == null, binary: false).ConfigureAwait(false);
+
+        int originalLength = rawPatch.Length;
+        bool truncated = originalLength > maxChars;
+        var suffix = zh ? "\n... (diff 已截断)" : "\n... (diff truncated)";
+        var sliceLen = Math.Max(0, maxChars - suffix.Length);
+        string finalDiff = truncated ? rawPatch[..sliceLen] + suffix : rawPatch;
+
+        var allExcluded = protectedExcluded.Concat(eval.ExcludedFiles).ToArray();
+        return new AssistantPayloadPreview(
+            scopeLabel,
+            list,
+            candidates,
+            includedCandidates,
+            activeIncluded,
+            allExcluded,
+            eval.LoadedSources,
+            eval.Warnings,
+            finalDiff,
+            truncated,
+            originalLength,
+            maxChars);
+    }
+
     public async Task<string> AssistantDiff(Project project, string? list, CancellationToken token)
     {
         var current = await Status(token);
-        var files = current.Changes.Where(c => !c.Conflict && !project.IsProtected(c)
+        var eligible = current.Changes.Where(c => !c.Conflict && !project.IsProtected(c)
             && (list == null ? c.Staged : project.GroupOf(c) == list)).ToArray();
-        if (files.Length == 0) throw new InvalidOperationException("没有可发送的更改。 / No eligible changes.");
+        if (eligible.Length == 0) throw new InvalidOperationException("没有可发送的更改。 / No eligible changes.");
+
+        var ignoreCase = await IsIgnoreCaseEnabledAsync(token).ConfigureAwait(false);
+        var eval = AIPrivacyRules.EvaluateChanges(eligible, Root, "", project.AIExcludePatterns, ignoreCase);
+        var includedSet = eval.IncludedPaths.ToHashSet(StringComparer.Ordinal);
+        var files = eligible.Where(c => includedSet.Contains(c.Path)).ToArray();
+        if (files.Length == 0) throw new InvalidOperationException("所有文件均被 AI 隐私规则排除。 / All files are excluded by AI privacy rules.");
+
         var patch = await Patch(files, list == null, binary: false);
         if (patch.Length == 0) throw new InvalidOperationException("没有差异。 / No diff.");
         return patch[..Math.Min(12000, patch.Length)];

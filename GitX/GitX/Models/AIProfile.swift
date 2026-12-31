@@ -59,6 +59,29 @@ extension AppSettings {
         if currentAIProfile?.id == profile.id { startNewAIProfile() }
         aiProfiles.removeAll { $0.id == profile.id }
     }
+
+    func resolvedAIService(for repository: SavedRepository) -> ResolvedAIService {
+        resolvedAIService(forProfileName: repository.aiProfileName)
+    }
+
+    func resolvedAIService(forProfileName rawProfileName: String?) -> ResolvedAIService {
+        let trimmed = rawProfileName?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        guard !trimmed.isEmpty else {
+            return .global(config: aiConfig, profileName: currentAIProfile?.name)
+        }
+        guard let matched = aiProfiles.first(where: { $0.name == trimmed }) else {
+            return .missingRepositoryProfile(name: trimmed)
+        }
+        let config = AIConfig(
+            isEnabled: aiConfig.isEnabled,
+            preset: matched.preset,
+            baseURL: matched.baseURL,
+            apiKey: matched.apiKey,
+            model: matched.model,
+            systemPrompt: aiConfig.systemPrompt
+        )
+        return .repositoryProfile(profile: matched, config: config)
+    }
 }
 
 extension AIConfig {

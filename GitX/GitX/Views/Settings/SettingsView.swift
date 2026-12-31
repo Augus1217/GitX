@@ -867,6 +867,92 @@ struct SettingsView: View {
                     }
             }
             .glassCard(cornerRadius: 18, padding: 16)
+
+            // Card 3: Privacy & File Exclusions (P0-A-04 / G02)
+            VStack(alignment: .leading, spacing: metrics.row(12)) {
+                HStack(spacing: 10) {
+                    SettingsCardHeader(
+                        title: lang.t("隐私与发送范围控制", "Privacy & File Exclusions"),
+                        icon: "shield.lefthalf.filled",
+                        tint: aiTint
+                    )
+                    Spacer()
+                }
+
+                HStack(spacing: 12) {
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(lang.t("发送给 AI 前核对范围与内容", "Review scope and content before sending"))
+                            .font(.system(size: metrics.body(12.5), weight: .medium))
+                        Text(lang.t("每次请求前确认目标服务、待发文件与实际 Diff。关闭后隐私排除规则仍会生效。", "Confirm target service, files, and diff before each request. Privacy exclusions always stay active."))
+                            .font(.system(size: metrics.detail(11)))
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Toggle("", isOn: $bindableStore.settings.confirmAISendPreview)
+                        .labelsHidden()
+                        .toggleStyle(.switch)
+                        .tint(aiTint)
+                        .onChange(of: store.settings.confirmAISendPreview) { _, _ in
+                            store.saveSettings()
+                        }
+                }
+
+                cardDivider
+
+                HStack(spacing: 6) {
+                    Text(lang.t("自动读取仓库规则：", "Auto-detected repo files:"))
+                        .font(.system(size: metrics.detail(11)))
+                        .foregroundStyle(.secondary)
+                    ForEach(AIPrivacyRuleEngine.supportedIgnoreFileNames, id: \.self) { name in
+                        Text(verbatim: name)
+                            .font(.system(size: 10.5, weight: .medium, design: .monospaced))
+                            .foregroundStyle(aiTint)
+                            .padding(.horizontal, 6)
+                            .padding(.vertical, 2)
+                            .background(aiTint.opacity(0.12), in: Capsule())
+                    }
+                    Spacer()
+                }
+
+                HStack(spacing: 8) {
+                    Text(lang.t("全局额外排除规则", "Global Extra Exclusion Rules"))
+                        .font(.system(size: metrics.body(12.5), weight: .medium))
+                    Spacer()
+                    Button {
+                        store.settings.aiExcludePatterns = AIPrivacyPreset.appendCommonSensitivePatterns(to: store.settings.aiExcludePatterns)
+                        store.saveSettings()
+                    } label: {
+                        Label(lang.t("填入常用敏感规则", "Add Common Patterns"), systemImage: "plus.circle")
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+
+                    if !store.settings.aiExcludePatterns.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button(lang.t("清空", "Clear")) {
+                            store.settings.aiExcludePatterns = ""
+                            store.saveSettings()
+                        }
+                        .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+                    }
+                }
+
+                TextEditor(text: $bindableStore.settings.aiExcludePatterns)
+                    .font(.system(size: metrics.body(11.5), design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .frame(height: 100)
+                    .padding(10)
+                    .glassFieldSurface()
+                    .onChange(of: store.settings.aiExcludePatterns) { _, _ in
+                        store.saveSettings()
+                    }
+
+                Text(lang.t(
+                    "每行一条 gitignore 风格规则（如 .env、*.key、secrets/）。优先级：全局规则 < 仓库忽略文件 < 仓库专属规则。路径过滤无法识别普通源码中的密钥内容。",
+                    "One gitignore-style pattern per line (e.g. .env, *.key, secrets/). Priority: global < repo ignore files < repo rules. Path filtering cannot detect secrets inside source code."
+                ))
+                .font(.system(size: metrics.detail(10.5)))
+                .foregroundStyle(.secondary)
+            }
+            .glassCard(cornerRadius: 18, padding: 16)
         }
         .task(id: request) {
             await modelList.load(request)

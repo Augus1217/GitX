@@ -427,6 +427,55 @@ enum GitService {
         return result.stdout
     }
 
+    static func isIgnoreCaseEnabled(at path: String) async -> Bool {
+        guard let result = try? await GitRunner.shared.run(
+            args: ["config", "--bool", "--get", "core.ignorecase"],
+            in: path,
+            allowFailure: true
+        ), result.succeeded else {
+            return false
+        }
+        return result.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() == "true"
+    }
+
+    private static func collectLiteralPaths(for files: [GitFileChange]) -> [String] {
+        var seen = Set<String>()
+        var result: [String] = []
+        for file in files {
+            if let old = file.oldPath, !old.isEmpty, seen.insert(old).inserted {
+                result.append(old)
+            }
+            if !file.path.isEmpty, seen.insert(file.path).inserted {
+                result.append(file.path)
+            }
+        }
+        return result
+    }
+
+    private static func makeAIDiffPayload(from raw: String, maxChars: Int) -> AIDiffPayload {
+        let originalCount = raw.count
+        guard originalCount > maxChars else {
+            return AIDiffPayload(diff: raw, isTruncated: false, originalCharCount: originalCount, maxChars: maxChars)
+        }
+        let truncated = String(raw.prefix(maxChars)) + L10n.t("\n... (diff 已截断)", "\n... (diff truncated)")
+        return AIDiffPayload(diff: truncated, isTruncated: true, originalCharCount: originalCount, maxChars: maxChars)
+    }
+
+    /// Generates staged diff strictly for the given filtered files.
+    /// Returns empty payload immediately if `files` is empty so Git never dumps the full index.
+    static func stagedDiffPayload(
+        at path: String,
+        files: [GitFileChange],
+        maxChars: Int = AIDiffPayload.defaultMaxChars
+    ) async throws -> AIDiffPayload {
+        let paths = collectLiteralPaths(for: files)
+        guard !paths.isEmpty else { return AIDiffPayload(diff: "", isTruncated: false, originalCharCount: 0, maxChars: maxChars) }
+        var args = ["--literal-pathspecs", "diff", "--cached", "--no-color", "--no-ext-diff", "--no-textconv", "--"]
+        args.append(contentsOf: paths)
+        let result = try await GitRunner.shared.run(args: args, in: path)
+        return makeAIDiffPayload(from: result.stdout, maxChars: maxChars)
+    }
+
     static func hasHeadCommit(at path: String) async -> Bool {
         guard let result = try? await GitRunner.shared.run(
             args: ["rev-parse", "--verify", "HEAD"],
@@ -479,16 +528,29 @@ enum GitService {
     }
 
     static func diffRawForFiles(at path: String, files: [GitFileChange], maxChars: Int = 12_000) async throws -> String {
-        guard !files.isEmpty else { return "" }
-        let trackedPaths = files.filter { !$0.isUntracked }.map(\.path)
+        try await diffPayloadForFiles(at: path, files: files, maxChars: maxChars).diff
+    }
+
+    /// Generates diff against HEAD (plus untracked text previews) strictly for the given filtered files.
+    /// Returns empty payload immediately if `files` is empty so Git never dumps the full workspace.
+    static func diffPayloadForFiles(
+        at path: String,
+        files: [GitFileChange],
+        maxChars: Int = AIDiffPayload.defaultMaxChars
+    ) async throws -> AIDiffPayload {
+        guard !files.isEmpty else {
+            return AIDiffPayload(diff: "", isTruncated: false, originalCharCount: 0, maxChars: maxChars)
+        }
+        let trackedFiles = files.filter { !$0.isUntracked }
+        let trackedPaths = collectLiteralPaths(for: trackedFiles)
         let untrackedFiles = files.filter(\.isUntracked)
 
         var chunks: [String] = []
         if !trackedPaths.isEmpty {
             let hasHead = await hasHeadCommit(at: path)
-            var args = ["diff"]
+            var args = ["--literal-pathspecs", "diff"]
             args.append(hasHead ? "HEAD" : "--cached")
-            args.append(contentsOf: ["--no-color", "--"])
+            args.append(contentsOf: ["--no-color", "--no-ext-diff", "--no-textconv", "--"])
             args.append(contentsOf: trackedPaths)
             let result = try await GitRunner.shared.run(args: args, in: path, allowFailure: true)
             let text = result.stdout.trimmingCharacters(in: .newlines)
@@ -522,10 +584,7 @@ enum GitService {
         }
 
         let combined = chunks.joined(separator: "\n")
-        if combined.count > maxChars {
-            return String(combined.prefix(maxChars)) + L10n.t("\n... (diff 已截断)", "\n... (diff truncated)")
-        }
-        return combined
+        return makeAIDiffPayload(from: combined, maxChars: maxChars)
     }
 
     static func generatePatch(at path: String, files: [GitFileChange]) async throws -> String {
