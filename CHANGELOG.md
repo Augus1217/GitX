@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.4] - 2026-12-31
+
 ### Added
 
-- **Resizable & full-screen standalone tool windows and resizable dialogs (macOS, #34)** — Promoted Compare Revisions, File Inspector (History / Blame), Reflog, and Interactive Rebase to independent macOS windows supporting edge/corner resizing, native full-screen, double-click titlebar zoom/restore, and multi-window compare (with File History / Blame opening in independent windows from Compare). Made Settings and all remaining sheets resizable with flexible layout bounds and full-screen header alignment.
+- **Resizable & full-screen standalone tool windows and resizable dialogs (macOS & Windows, #34)** — Promoted Compare Revisions, File Inspector (History / Blame), Reflog, and Interactive Rebase to independent windows supporting edge/corner resizing, native full-screen, double-click titlebar zoom/restore, and multi-window compare (with File History / Blame opening in independent windows from Compare). Made Settings and all remaining sheets resizable with flexible layout bounds and full-screen header alignment.
+- **Windows sidebar resizing & branch/worktree context menus** — Drag the sidebar divider to resize with persistence (double-click to reset) and added branch & worktree context menu parity on Windows.
 - **History column resizing & horizontal graph scrolling (macOS & Windows)** — Drag column dividers in the commit history header to resize Graph, Commit, Author, and Date columns with per-repository persistence, narrow-card description protection, double-click single-column reset, and independent hover/drag header handles. Wide graphs keep full lane spacing with horizontal wheel/Shift+wheel scrolling, overflow edge fades, and a draggable horizontal scrollbar.
 - **Force delete unmerged local branch confirmation (macOS & Windows, #32)** — Deleting a local branch that is not fully merged prompts for explicit confirmation before force-deleting (`git branch -D`), leaving remote branches untouched. Windows also wires detached HEAD leave guard onto the History toolbar Reset menu.
 - **AI file exclusions & privacy rules (macOS & Windows, P0-A-04 / G02)** — Filter AI commit message diffs at source using `git --literal-pathspecs` (empty-list guard, rename old/new path checks) with gitignore-compatible rules layered as global extra patterns < auto-detected `.aiignore` / `.cursorignore` / `.aiexclude` (ancestor-directory discovery, 1 MB cap with explicit warnings) < repository extra patterns. Adds a unified pre-send review dialog showing target service, candidate/included/excluded counts, rule match sources, temporary per-file opt-out with live diff recalculation, full System/User prompt preview, privacy-boundary notice, and a General/AI Settings toggle (always keeping exclusion rules active).
@@ -21,6 +24,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Performance
 
 - **120Hz ProMotion window zoom & live resize optimization (macOS)** — Replaced synchronous `NSWindow.setFrame(..., animate: true)` with a `CADisplayLink`-driven smooth ease-in-out zoom animator supporting 120Hz ProMotion displays and Retina pixel alignment; removed offscreen `.drawingGroup()` texture reallocation on ambient backgrounds, guarded redundant window-configurator property writes during live resize, and cached `DiffView` attributed text strings for zero-allocation redraws.
+
+### Fixed
+
+- **Windows compact titlebar & header spacing when hiding repo tab bar (#36)** — Reclaim top vertical space (24 DIPs on workspace, 32 DIPs on overview/analytics) and tighten repository header padding when the repository tab bar is hidden, while keeping the sidebar search field stationary and preserving native drag/caption areas.
+- **Windows WSL & dubious ownership `safe.directory` guidance** — Detect Git `dubious ownership` errors (such as WSL paths) and guide the user to add the repository to `safe.directory` in one click.
+- **Windows branch switcher crash, keyboard navigation & stale pull sources (#33)** — Fix `ObjectDisposedException` on closing the branch switcher, align Up/Down/Enter navigation with the 250-row rendered cap and latest search query, disable pulling when search filters out the selection, and exclude deleted remote branches across dialog reopens without pruning local refs.
+- **macOS history column divider drag & hover hit area** — Fix delayed drag activation and hover hit area on commit history column dividers.
 
 ## [0.2.3] - 2026-12-29
 
