@@ -122,8 +122,13 @@ struct RepositoryWorkspaceView: View {
         .sheet(isPresented: $model.showCreateTagSheet) {
             CreateTagSheet(model: model)
         }
-        .sheet(isPresented: $model.showRepoSettingsSheet) {
-            RepoSettingsSheet(model: model)
+        .sheet(isPresented: $model.showRepoSettingsSheet, onDismiss: {
+            model.repoSettingsInitialSection = .identity
+        }) {
+            RepoSettingsSheet(model: model, initialSection: model.repoSettingsInitialSection)
+        }
+        .sheet(item: $model.pendingAISendReview) { review in
+            AISendReviewSheet(model: model, review: review)
         }
         .sheet(isPresented: $model.showCreateChangeListSheet, onDismiss: {
             model.moveAfterCreatePaths = []

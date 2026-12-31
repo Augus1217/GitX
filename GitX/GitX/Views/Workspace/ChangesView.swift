@@ -1565,13 +1565,20 @@ private struct CommitComposerView: View {
                 }
                 .buttonStyle(.plain)
                 .disabled(model.isGeneratingAI)
-                .help(
-                    store.settings.aiConfig.isEnabled
-                        ? (model.changesViewMode == .changelists
-                            ? lang.t("根据已勾选文件的 Diff 生成提交信息", "Generate commit message from checked files' diff")
-                            : lang.t("根据已暂存 Diff 生成提交信息", "Generate commit message from staged diff"))
-                        : lang.t("请先在设置中启用 AI 助手", "Enable AI Assistant in Settings first")
-                )
+                .help(aiGenerateHelpText)
+                .contextMenu {
+                    Button {
+                        Task { await model.generateCommitMessageWithAI(forcePreview: true) }
+                    } label: {
+                        Label(lang.t("预览发送范围与隐私规则…", "Preview Scope & Privacy Rules…"), systemImage: "shield.lefthalf.filled")
+                    }
+                    .disabled(model.isGeneratingAI)
+                    Button {
+                        model.openRepoSettings(section: .aiPrivacy)
+                    } label: {
+                        Label(lang.t("仓库 AI 与隐私设置…", "Repo AI & Privacy Settings…"), systemImage: "slider.horizontal.3")
+                    }
+                }
             }
 
             if model.operationInProgress != nil && model.changesViewMode == .changelists {
@@ -1667,6 +1674,27 @@ private struct CommitComposerView: View {
             }
         }
         .glassCard(cornerRadius: 16, padding: 13)
+    }
+
+    private var aiGenerateHelpText: String {
+        guard store.settings.aiConfig.isEnabled else {
+            return lang.t("请先在设置中启用 AI 助手", "Enable AI Assistant in Settings first")
+        }
+        let service = model.resolvedCurrentAIService
+        if case let .missingRepositoryProfile(name) = service {
+            return lang.t(
+                "本仓库绑定的 AI 配置「\(name)」已不存在，点击可在核对窗口中重新选择。",
+                "Bound AI profile \"\(name)\" no longer exists. Click to choose another in review."
+            )
+        }
+        let target = service.displayTitle(in: lang)
+        let scope = model.changesViewMode == .changelists
+            ? lang.t("已勾选文件的 Diff", "checked files' diff")
+            : lang.t("已暂存 Diff", "staged diff")
+        return lang.t(
+            "根据\(scope)生成提交信息（目标：\(target)）",
+            "Generate commit message from \(scope) (Target: \(target))"
+        )
     }
 }
 

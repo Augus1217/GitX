@@ -330,6 +330,9 @@ final class RepositoryWorkspaceModel {
     var showCreateTagSheet: Bool = false
     var tagTargetHash: String?
     var showRepoSettingsSheet: Bool = false
+    var repoSettingsInitialSection: RepoSettingsSection = .identity
+    var pendingAISendReview: PendingAISendReview? = nil
+    var aiURLSession: URLSession = .shared
     var showCreateChangeListSheet: Bool = false
     var editingChangeList: ChangeList? = nil
     var moveAfterCreatePaths: [String] = []
@@ -1940,41 +1943,180 @@ final class RepositoryWorkspaceModel {
         }
     }
 
-    func generateCommitMessageWithAI() async {
-        guard let settings = appStore?.settings else { return }
-        if changesViewMode == .changelists && selectedFilesForChangeListCommit.isEmpty {
-            appStore?.showToast(
-                L10n.t("请先勾选至少一个待提交的文件", "Select at least one file to commit first"),
-                isError: true
-            )
+    func openRepoSettings(section: RepoSettingsSection = .identity) {
+        repoSettingsInitialSection = section
+        showRepoSettingsSheet = true
+    }
+
+    var resolvedCurrentAIService: ResolvedAIService {
+        guard let appStore else {
+            return .global(config: AIConfig(), profileName: nil)
+        }
+        let liveRepo = appStore.repository(withId: repository.id) ?? repository
+        return appStore.settings.resolvedAIService(for: liveRepo)
+    }
+
+    func generateCommitMessageWithAI(forcePreview: Bool = false) async {
+        guard let appStore else { return }
+        let settings = appStore.settings
+        guard settings.aiConfig.isEnabled else {
+            appStore.showToast(AICommitError.disabled.localizedDescription, isError: true)
             return
         }
+
+        let mode = changesViewMode
+        let candidates: [GitFileChange]
+        if mode == .changelists {
+            candidates = selectedFilesForChangeListCommit
+            if candidates.isEmpty {
+                appStore.showToast(
+                    L10n.t("请先勾选至少一个待提交的文件", "Select at least one file to commit first"),
+                    isError: true
+                )
+                return
+            }
+        } else {
+            candidates = stagedFiles.filter { !$0.isConflicted }
+            if candidates.isEmpty {
+                appStore.showToast(AICommitError.emptyDiff.localizedDescription, isError: true)
+                return
+            }
+        }
+
         isGeneratingAI = true
         defer { isGeneratingAI = false }
         do {
-            let diff: String
-            if changesViewMode == .changelists {
-                diff = try await GitService.diffRawForFiles(
-                    at: repository.path,
-                    files: selectedFilesForChangeListCommit
-                )
-            } else {
-                diff = try await GitService.stagedDiffRaw(at: repository.path)
+            let review = try await prepareAISendReview(candidates: candidates, mode: mode)
+            let mustPreview = forcePreview
+                || settings.confirmAISendPreview
+                || review.resolvedService.isMissingProfile
+                || !review.warnings.isEmpty
+                || review.includedCandidates.isEmpty
+
+            if mustPreview {
+                pendingAISendReview = review
+                return
             }
-            let generated = try await AICommitService.generateCommitMessage(
-                diff: diff,
-                config: settings.aiConfig,
-                language: settings.effectiveCommitLanguage,
-                explicitLanguage: settings.aiCommitLanguage != nil
+
+            try await sendConfirmedAIRequest(
+                service: review.resolvedService,
+                payload: review.payload,
+                excludedCount: review.excludedFiles.count,
+                language: review.language,
+                explicitLanguage: review.explicitLanguage
             )
-            let lines = generated.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
-            commitSummary = lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? generated
-            if lines.count > 1 {
-                commitBody = lines[1].trimmingCharacters(in: .whitespacesAndNewlines)
-            }
-            appStore?.showToast(L10n.t("AI 已生成提交信息", "AI generated commit message"))
+        } catch {
+            appStore.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    func prepareAISendReview(candidates: [GitFileChange], mode: ChangesViewMode) async throws -> PendingAISendReview {
+        guard let appStore else { throw AICommitError.disabled }
+        let settings = appStore.settings
+        let liveRepo = appStore.repository(withId: repository.id) ?? repository
+        let ignoreCase = await GitService.isIgnoreCaseEnabled(at: liveRepo.path)
+        let evaluation = AIPrivacyRuleEngine.evaluate(
+            changes: candidates,
+            repoPath: liveRepo.path,
+            globalPatterns: settings.aiExcludePatterns,
+            repoPatterns: liveRepo.aiExcludePatterns,
+            ignoreCase: ignoreCase
+        )
+        let includedSet = Set(evaluation.includedPaths)
+        let includedCandidates = candidates.filter { includedSet.contains($0.path) }
+        let payload = try await rebuildAIDiffPayload(for: includedCandidates, mode: mode)
+        let service = settings.resolvedAIService(for: liveRepo)
+        let scopeLabel: String
+        if mode == .changelists {
+            scopeLabel = selectedCommitChangeList?.name ?? L10n.t("已勾选变更", "Checked changes")
+        } else {
+            scopeLabel = L10n.t("暂存区", "Staged changes")
+        }
+        return PendingAISendReview(
+            scopeLabel: scopeLabel,
+            mode: mode,
+            allCandidates: candidates,
+            includedCandidates: includedCandidates,
+            excludedFiles: evaluation.excludedFiles,
+            loadedSources: evaluation.loadedSources,
+            warnings: evaluation.warnings,
+            resolvedService: service,
+            payload: payload,
+            language: settings.effectiveCommitLanguage,
+            explicitLanguage: settings.aiCommitLanguage != nil
+        )
+    }
+
+    func rebuildAIDiffPayload(for includedFiles: [GitFileChange], mode: ChangesViewMode) async throws -> AIDiffPayload {
+        guard !includedFiles.isEmpty else { return .empty }
+        if mode == .changelists {
+            return try await GitService.diffPayloadForFiles(at: repository.path, files: includedFiles)
+        }
+        return try await GitService.stagedDiffPayload(at: repository.path, files: includedFiles)
+    }
+
+    func cancelAISendReview() {
+        pendingAISendReview = nil
+    }
+
+    func confirmAISendReview(
+        service: ResolvedAIService,
+        payload: AIDiffPayload,
+        excludedCount: Int,
+        language: AppLanguage,
+        explicitLanguage: Bool
+    ) async {
+        pendingAISendReview = nil
+        isGeneratingAI = true
+        defer { isGeneratingAI = false }
+        do {
+            try await sendConfirmedAIRequest(
+                service: service,
+                payload: payload,
+                excludedCount: excludedCount,
+                language: language,
+                explicitLanguage: explicitLanguage
+            )
         } catch {
             appStore?.showToast(error.localizedDescription, isError: true)
+        }
+    }
+
+    private func sendConfirmedAIRequest(
+        service: ResolvedAIService,
+        payload: AIDiffPayload,
+        excludedCount: Int,
+        language: AppLanguage,
+        explicitLanguage: Bool
+    ) async throws {
+        guard let config = service.effectiveConfig else {
+            if case let .missingRepositoryProfile(name) = service {
+                throw AICommitError.apiError(L10n.t(
+                    "当前仓库绑定的 AI 配置「\(name)」已不存在，请在弹窗中重新选择或恢复跟随全局。",
+                    "The AI profile \"\(name)\" bound to this repository no longer exists. Pick another profile or switch back to Global."
+                ))
+            }
+            throw AICommitError.disabled
+        }
+        let generated = try await AICommitService.generateCommitMessage(
+            diff: payload.diff,
+            config: config,
+            language: language,
+            explicitLanguage: explicitLanguage,
+            session: aiURLSession
+        )
+        let lines = generated.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).map(String.init)
+        commitSummary = lines.first?.trimmingCharacters(in: .whitespacesAndNewlines) ?? generated
+        if lines.count > 1 {
+            commitBody = lines[1].trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        if excludedCount > 0 {
+            appStore?.showToast(L10n.t(
+                "AI 已生成提交信息（已排除 \(excludedCount) 个文件）",
+                "AI generated commit message (\(excludedCount) excluded)"
+            ))
+        } else {
+            appStore?.showToast(L10n.t("AI 已生成提交信息", "AI generated commit message"))
         }
     }
 

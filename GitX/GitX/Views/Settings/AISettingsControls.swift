@@ -106,11 +106,22 @@ struct AIProfileRow: View {
 
     private func confirmDeletion(_ profile: AIProfile) {
         let active = current?.id == profile.id
+        let affectedRepos = store.repositoriesUsingAIProfile(named: profile.name)
+        var messageParts: [String] = []
+        if active {
+            messageParts.append(lang.t("此配置正在使用。删除后会清空当前连接信息。", "This profile is in use. Deleting it will also clear the current connection."))
+        } else {
+            messageParts.append(lang.t("删除后无法恢复此配置。", "This profile cannot be recovered once deleted."))
+        }
+        if !affectedRepos.isEmpty {
+            messageParts.append(lang.t(
+                "另有 \(affectedRepos.count) 个仓库绑定了此配置；删除后发送会被阻止，需重新选择或恢复跟随全局。",
+                "\(affectedRepos.count) repositories are bound to this profile; AI requests will be blocked until rebound or switched to Global."
+            ))
+        }
         confirmation = GlassConfirmDialogData(
             title: lang.t("删除 AI 配置？", "Delete AI profile?"), subtitle: profile.name,
-            message: active
-                ? lang.t("此配置正在使用。删除后会清空当前连接信息。", "This profile is in use. Deleting it will also clear the current connection.")
-                : lang.t("删除后无法恢复此配置。", "This profile cannot be recovered once deleted."),
+            message: messageParts.joined(separator: "\n"),
             confirmTitle: lang.t("删除", "Delete"), symbol: "trash", accentIndex: 5
         ) {
             store.settings.deleteAIProfile(profile)

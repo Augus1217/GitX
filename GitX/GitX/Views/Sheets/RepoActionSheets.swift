@@ -307,37 +307,27 @@ struct CreateTagSheet: View {
 
 struct RepoSettingsSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
+    let initialSection: RepoSettingsSection
     @Environment(AppStore.self) private var store
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
 
-    private enum SectionTab: String, CaseIterable, Identifiable {
-        case identity
-        case gitignore
-
-        var id: String { rawValue }
-
-        var icon: String {
-            switch self {
-            case .identity: return "person.crop.circle.fill"
-            case .gitignore: return "eye.slash.fill"
-            }
-        }
-
-        func title(in lang: AppLanguage) -> String {
-            switch self {
-            case .identity: return lang.t("身份与远端", "Identity & Remote")
-            case .gitignore: return ".gitignore"
-            }
-        }
-    }
-
     @State private var userName = ""
     @State private var userEmail = ""
     @State private var remoteURL = ""
     @State private var gitignoreText = ""
-    @State private var selectedSection: SectionTab = .identity
+    @State private var selectedSection: RepoSettingsSection
+    @State private var aiProfileName: String? = nil
+    @State private var aiExcludePatterns: String = ""
+    @State private var detectedIgnoreFiles: [(name: String, exists: Bool)] = []
+    @State private var didLoadInitialSettings = false
+
+    init(model: RepositoryWorkspaceModel, initialSection: RepoSettingsSection = .identity) {
+        self.model = model
+        self.initialSection = initialSection
+        _selectedSection = State(initialValue: initialSection)
+    }
 
     private var gitignoreURL: URL {
         URL(fileURLWithPath: model.repository.path).appendingPathComponent(".gitignore")
@@ -398,7 +388,7 @@ struct RepoSettingsSheet: View {
         } content: {
             VStack(alignment: .leading, spacing: 14) {
                 GlassPillSegmentedControl(
-                    options: SectionTab.allCases,
+                    options: RepoSettingsSection.allCases,
                     selection: $selectedSection,
                     label: { $0.title(in: lang) },
                     icon: { $0.icon },
@@ -446,7 +436,7 @@ struct RepoSettingsSheet: View {
                     }
                     .glassCard(cornerRadius: 16, padding: 16)
                     .transition(.opacity.combined(with: .offset(y: 4)))
-                } else {
+                } else if selectedSection == .gitignore {
                     VStack(alignment: .leading, spacing: 10) {
                         HStack {
                             Label(".gitignore", systemImage: "doc.plaintext")
@@ -468,6 +458,9 @@ struct RepoSettingsSheet: View {
                     }
                     .glassCard(cornerRadius: 16, padding: 14)
                     .transition(.opacity.combined(with: .offset(y: 4)))
+                } else {
+                    aiPrivacySection(accent: accent)
+                        .transition(.opacity.combined(with: .offset(y: 4)))
                 }
             }
             .animation(.spring(response: 0.26, dampingFraction: 0.86), value: selectedSection)
@@ -484,8 +477,13 @@ struct RepoSettingsSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 560, height: 480)
+        .frame(width: 580, height: 520)
         .task {
+            let live = store.repository(withId: model.repository.id) ?? model.repository
+            aiProfileName = live.aiProfileName
+            aiExcludePatterns = live.aiExcludePatterns
+            detectedIgnoreFiles = AIPrivacyRuleEngine.detectRootIgnoreFiles(at: model.repository.path)
+            didLoadInitialSettings = true
             await model.loadBranchesAndMeta()
             userName = await GitService.readLocalConfig(at: model.repository.path, key: "user.name")
             userEmail = await GitService.readLocalConfig(at: model.repository.path, key: "user.email")
@@ -496,8 +494,140 @@ struct RepoSettingsSheet: View {
         }
     }
 
+    private func aiPrivacySection(accent: Color) -> some View {
+        let previewService = store.settings.resolvedAIService(forProfileName: aiProfileName)
+        let isMissing = previewService.isMissingProfile
+
+        return VStack(alignment: .leading, spacing: 11) {
+            VStack(alignment: .leading, spacing: 7) {
+                HStack(spacing: 8) {
+                    Text(lang.t("默认 AI 服务配置", "Default AI Service Profile"))
+                        .font(.system(size: 12.5, weight: .semibold))
+                    Spacer()
+                    Menu {
+                        Button {
+                            aiProfileName = nil
+                        } label: {
+                            HStack {
+                                Text(lang.t("跟随全局配置", "Follow Global Config"))
+                                if (aiProfileName?.isEmpty ?? true) {
+                                    Image(systemName: "checkmark")
+                                }
+                            }
+                        }
+                        if !store.settings.aiProfiles.isEmpty {
+                            Divider()
+                            ForEach(store.settings.aiProfiles) { profile in
+                                Button {
+                                    aiProfileName = profile.name
+                                } label: {
+                                    HStack {
+                                        Text(verbatim: "\(profile.name) (\(profile.model))")
+                                        if aiProfileName == profile.name {
+                                            Image(systemName: "checkmark")
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } label: {
+                        HStack(spacing: 5) {
+                            Text(verbatim: previewService.displayTitle(in: lang))
+                                .font(.system(size: 11.5, weight: .medium))
+                                .lineLimit(1)
+                            Image(systemName: "chevron.down")
+                                .font(.system(size: 9, weight: .bold))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 5)
+                        .glassFieldSurface()
+                    }
+                    .menuStyle(.borderlessButton)
+                    .fixedSize()
+                }
+
+                if let config = previewService.effectiveConfig {
+                    Text(verbatim: "\(config.baseURL) · \(config.model)")
+                        .font(.system(size: 10.5, design: .monospaced))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                        .truncationMode(.middle)
+                } else if isMissing {
+                    HStack(spacing: 6) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .foregroundStyle(Color(hex: 0xEF4444))
+                        Text(lang.t(
+                            "所选配置已不存在，请重新选择或恢复跟随全局。",
+                            "The selected profile no longer exists. Pick another or switch back to Global."
+                        ))
+                        .font(.system(size: 10.5, weight: .medium))
+                        .foregroundStyle(Color(hex: 0xEF4444))
+                        Spacer()
+                        Button(lang.t("恢复跟随全局", "Use Global")) {
+                            aiProfileName = nil
+                        }
+                        .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+                    }
+                }
+            }
+
+            GlassHairlineDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                Text(lang.t("仓库内忽略文件（始终自动生效）", "Repository Ignore Files (Always Active)"))
+                    .font(.system(size: 11.5, weight: .semibold))
+                HStack(spacing: 6) {
+                    ForEach(detectedIgnoreFiles, id: \.name) { item in
+                        StatusBadgePill(
+                            text: item.exists ? "\(item.name) ✓" : item.name,
+                            tint: item.exists ? Color(hex: 0x10B981) : .secondary
+                        )
+                    }
+                }
+            }
+
+            GlassHairlineDivider()
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text(lang.t("本仓库额外 AI 排除规则", "Repository AI Exclusion Rules"))
+                        .font(.system(size: 11.5, weight: .semibold))
+                    Spacer()
+                    Button {
+                        aiExcludePatterns = AIPrivacyPreset.appendCommonSensitivePatterns(to: aiExcludePatterns)
+                    } label: {
+                        Label(lang.t("填入常用规则", "Add Common"), systemImage: "plus.circle")
+                    }
+                    .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
+                }
+
+                TextEditor(text: $aiExcludePatterns)
+                    .font(.system(size: 11.5, design: .monospaced))
+                    .scrollContentBackground(.hidden)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .padding(8)
+                    .glassFieldSurface()
+
+                Text(lang.t(
+                    "每行一条 gitignore 风格规则，优先级高于全局规则与仓库忽略文件。",
+                    "One gitignore-style pattern per line. Takes priority over global rules and repo ignore files."
+                ))
+                .font(.system(size: 10.5))
+                .foregroundStyle(.secondary)
+            }
+        }
+        .glassCard(cornerRadius: 16, padding: 14)
+    }
+
     private func save() async {
         do {
+            if didLoadInitialSettings {
+                store.updateRepositoryAISettings(
+                    for: model.repository.id,
+                    aiProfileName: aiProfileName,
+                    aiExcludePatterns: aiExcludePatterns
+                )
+            }
             if selectedSection == .identity {
                 try await GitService.writeLocalConfig(at: model.repository.path, key: "user.name", value: userName)
                 try await GitService.writeLocalConfig(at: model.repository.path, key: "user.email", value: userEmail)
@@ -506,7 +636,7 @@ struct RepoSettingsSheet: View {
                     try await GitService.setRemoteURL(at: model.repository.path, name: "origin", url: remoteURL)
                 }
                 await model.loadBranchesAndMeta(force: true)
-            } else {
+            } else if selectedSection == .gitignore {
                 try gitignoreText.write(to: gitignoreURL, atomically: true, encoding: .utf8)
                 await model.refreshStatusAndChanges()
             }
