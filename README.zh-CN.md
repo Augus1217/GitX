@@ -97,6 +97,7 @@ GitX 目前已完整覆盖 macOS 日常 Git 开发与协作的 **6 大核心模�
 - **提交前风险检查（macOS & Windows，未发布）** — 与隐藏文件确认共用弹窗，统一检查[超大文件（≥10 MB）、CRLF 换行符、跨平台不兼容文件名与分离 HEAD 状态](docs/USER_GUIDE.md#pre-commit-risks)（暂存区模式直接查索引 blob 并尊重 `core.autocrlf`，分离 HEAD 提供「先新建分支…」快捷入口），可在「设置 → 通用」独立开关。
 - **虚拟化 Diff 与 Hunk 级操作**：AppKit `NSTableView` 渲染大文件流畅不卡顿，支持行内词级高亮、超大未跟踪文件快速截断预览、`⌘C` 复制选中行，以及按代码块（Hunk）单独暂存/取消暂存/回滚。
 - **提交与 AI 助手**：支持 `⌘Return` 快捷提交、Amend 修补上次提交、一键清空当前提交说明（不影响其他分组草稿）、提交后自动推送（本地与上游异名时弹窗确认推送目标）；内置 **AI 提交信息助手**（Ollama 本地 / OpenAI / DeepSeek / 自定义兼容接口，兼容代理网关 `body` 外壳），支持多套命名 AI 配置与动态 `/models` 模型列表拉取，一键生成规范的 Conventional Commits 提交说明。
+- **AI 文件排除与隐私规则及仓库独立服务（macOS & Windows，未发布）** — 在源头通过 `.aiignore`、`.cursorignore`、`.aiexclude` 与全局/仓库额外规则过滤发送范围（`git --literal-pathspecs` + 重命名双路径校验 + 1 MB 读取告警），并在[发送核对弹窗](docs/USER_GUIDE.md#ai-privacy-and-repo-service)中同屏核对目标服务、排除原因与实际 Prompt/Diff（支持临时跳过文件与仓库专属服务绑定；绑定配置被删除时强制阻断，防止静默回退至全局服务）。
 
 ### 3. 提交历史图谱、分支管理与 Worktree 并行开发
 - **查看包含提交的分支和标签（macOS & Windows，未发布）** — 在提交详情顶部实时展示[包含当前提交的本地分支、远程跟踪分支与标签摘要徽标](docs/USER_GUIDE.md#commit-containing-refs)，右键可打开可搜索弹窗（过滤 `origin/HEAD` 等符号引用，展示最近抓取时间、刷新/抓取远端按钮、可达性说明与查询错误详情）。
