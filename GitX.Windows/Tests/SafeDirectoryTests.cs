@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Text;
 using GitX.Client;
 
 internal static class SafeDirectoryTests
@@ -126,10 +128,9 @@ internal static class SafeDirectoryTests
         const string target = @"\\wsl.localhost\Ubuntu-24.04\home\code";
         var first = await GitSafeDirectory.TrustDirectoryAsync(target, CancellationToken.None, extraEnv: env);
         var second = await GitSafeDirectory.TrustDirectoryAsync(first, CancellationToken.None, extraEnv: env);
-        var (getExit, getStdout, _) = await Commands.RunWithResult(
-            Commands.FindGit(), root, ["config", "--global", "--get-all", "safe.directory"],
-            CancellationToken.None, extraEnv: env);
-        var savedEntries = getStdout.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries);
+        var (getExit, getStdout, _) = await RunGitAsync(
+            root, ["config", "--global", "--get-all", "safe.directory"], env);
+        var savedEntries = getStdout.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
         check(first == "%(prefix)///wsl.localhost/Ubuntu-24.04/home/code"
             && second == first
             && getExit == 0
@@ -141,5 +142,28 @@ internal static class SafeDirectoryTests
         try { await GitSafeDirectory.TrustDirectoryAsync("*", CancellationToken.None, extraEnv: env); }
         catch (ArgumentException) { trustRejectedWildcard = true; }
         check(trustRejectedWildcard, "TrustDirectoryAsync refuses wildcard entry");
+    }
+
+    private static async Task<(int ExitCode, string Stdout, string Stderr)> RunGitAsync(
+        string workingDirectory, string[] args, IReadOnlyDictionary<string, string>? extraEnv = null)
+    {
+        var start = new ProcessStartInfo("git")
+        {
+            WorkingDirectory = workingDirectory,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true,
+            StandardOutputEncoding = Encoding.UTF8,
+            StandardErrorEncoding = Encoding.UTF8
+        };
+        foreach (var arg in args) start.ArgumentList.Add(arg);
+        if (extraEnv != null)
+            foreach (var (k, v) in extraEnv)
+                start.Environment[k] = v;
+        using var process = Process.Start(start)!;
+        var stdoutTask = process.StandardOutput.ReadToEndAsync();
+        var stderrTask = process.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask, process.WaitForExitAsync());
+        return (process.ExitCode, stdoutTask.Result, stderrTask.Result);
     }
 }
