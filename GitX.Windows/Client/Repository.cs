@@ -85,10 +85,10 @@ public sealed partial class Repository
             network: args[0] is "fetch" or "pull" or "push" or "ls-remote");
 
     private Task<(int ExitCode, string Stdout, string Stderr)> GitResult(string[] args, CancellationToken token,
-        string? input = null, int limit = 8_000_000) =>
+        string? input = null, int limit = 8_000_000, IReadOnlyDictionary<string, string>? extraEnv = null) =>
         Commands.RunWithResult(git, Root, ["--no-pager", .. (args[0] == "stash" ? Array.Empty<string>() : new[] { "--literal-pathspecs" }), "-c", "core.quotePath=false",
             "-c", "i18n.logOutputEncoding=UTF-8", .. args], token, input, limit,
-            network: args[0] is "fetch" or "pull" or "push");
+            network: args[0] is "fetch" or "pull" or "push", extraEnv: extraEnv);
 
     private async Task<T[]> Parse<T>(string command, string input, CancellationToken token)
     {

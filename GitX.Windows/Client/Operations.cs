@@ -50,6 +50,7 @@ public sealed partial class Repository
             "detach-commit" => ["switch", "--detach", "--end-of-options", name],
             "merge" => ["merge", "--no-edit", name],
             "delete" => ["branch", "-d", "--", name],
+            "force-delete" => ["branch", "-D", "--", name],
             "tag" => ["tag", "--", name, start],
             "untag" => ["tag", "-d", "--", name],
             "publish" => ["push", "origin", "refs/tags/" + name],
