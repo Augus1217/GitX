@@ -49,8 +49,19 @@ struct InteractiveRebaseSheet: View {
             GlassHairlineDivider()
             footerBar
         }
-        .frame(minWidth: 740, idealWidth: 920, maxWidth: .infinity, minHeight: 520, idealHeight: 660, maxHeight: .infinity)
-        .background(GitXTheme.canvasBackground(scheme: scheme))
+        .frame(
+            minWidth: isToolWindow ? nil : 740,
+            idealWidth: isToolWindow ? nil : 920,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 520,
+            idealHeight: isToolWindow ? nil : 660,
+            maxHeight: .infinity
+        )
+        .background {
+            if !isToolWindow {
+                GitXTheme.canvasBackground(scheme: scheme)
+            }
+        }
         .task {
             autoStash = hasDirtyChanges
             await loadCommits()
@@ -87,9 +98,9 @@ struct InteractiveRebaseSheet: View {
                 .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
                 .disabled(isRunning)
         }
-        .padding(.leading, isToolWindow && !isToolWindowFullScreen ? 76 : 18)
-        .padding(.trailing, 18)
-        .padding(.vertical, 12)
+        .padding(.horizontal, 18)
+        .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 12)
+        .padding(.bottom, 12)
         .background {
             if isToolWindow {
                 TitlebarDragZoomArea()

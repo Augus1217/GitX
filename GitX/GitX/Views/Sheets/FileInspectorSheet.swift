@@ -442,9 +442,9 @@ struct FileInspectorSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.leading, isToolWindow && !isToolWindowFullScreen ? 76 : 18)
-            .padding(.trailing, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+            .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 14)
+            .padding(.bottom, 12)
             .background {
                 if isToolWindow {
                     TitlebarDragZoomArea()
@@ -465,14 +465,19 @@ struct FileInspectorSheet: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .background {
-            if isToolWindow {
-                AmbientCanvasBackground(accentIndex: accentIndex)
-            } else {
+            if !isToolWindow {
                 GlassMenuTint().ignoresSafeArea()
             }
         }
         .presentationBackground(.ultraThinMaterial)
-        .frame(minWidth: 880, idealWidth: 1120, maxWidth: .infinity, minHeight: 560, idealHeight: 700, maxHeight: .infinity)
+        .frame(
+            minWidth: isToolWindow ? nil : 880,
+            idealWidth: isToolWindow ? nil : 1120,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 560,
+            idealHeight: isToolWindow ? nil : 700,
+            maxHeight: .infinity
+        )
         .sheet(item: $confirmRestoreDialog) { data in
             GlassConfirmSheet(data: data)
         }

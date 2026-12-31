@@ -24,6 +24,7 @@ extension EnvironmentValues {
 struct WorkspaceToolWindowRoot: View {
     let windowId: UUID
     @Environment(AppStore.self) private var store
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @Environment(\.dismiss) private var dismiss
     @State private var isFullScreen = false
@@ -34,18 +35,46 @@ struct WorkspaceToolWindowRoot: View {
             let model = store.workspaceModel(for: repo)
             let title = toolSession.windowTitle(repositoryName: repo.name, language: lang)
 
-            Group {
+            ZStack {
                 switch toolSession.kind {
-                case let .compare(request):
-                    CompareRevisionsSheet(model: model, request: request)
-                case let .fileInspector(request):
-                    FileInspectorSheet(model: model, request: request)
-                case .reflog:
-                    ReflogSheet(model: model)
-                case let .interactiveRebase(request):
-                    InteractiveRebaseSheet(model: model, request: request)
+                case .compare, .fileInspector:
+                    AmbientCanvasBackground(accentIndex: model.effectiveAccentIndex)
+                case .reflog, .interactiveRebase:
+                    GitXTheme.canvasBackground(scheme: scheme)
+                        .ignoresSafeArea()
                 }
+
+                VStack(spacing: 0) {
+                    if !isFullScreen {
+                        TitlebarDragZoomArea()
+                            .frame(maxWidth: .infinity)
+                            .frame(height: 28)
+                    }
+
+                    Group {
+                        switch toolSession.kind {
+                        case let .compare(request):
+                            CompareRevisionsSheet(model: model, request: request)
+                        case let .fileInspector(request):
+                            FileInspectorSheet(model: model, request: request)
+                        case .reflog:
+                            ReflogSheet(model: model)
+                        case let .interactiveRebase(request):
+                            InteractiveRebaseSheet(model: model, request: request)
+                        }
+                    }
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+                .ignoresSafeArea(edges: .top)
             }
+            .frame(
+                minWidth: toolSession.minSize.width,
+                idealWidth: toolSession.defaultSize.width,
+                maxWidth: .infinity,
+                minHeight: toolSession.minSize.height,
+                idealHeight: toolSession.defaultSize.height,
+                maxHeight: .infinity
+            )
             .environment(\.isPresentedInToolWindow, true)
             .environment(\.isToolWindowFullScreen, isFullScreen)
             .navigationTitle(title)

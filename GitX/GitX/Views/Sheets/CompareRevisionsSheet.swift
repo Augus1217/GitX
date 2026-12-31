@@ -292,9 +292,9 @@ struct CompareRevisionsSheet: View {
                 }
                 .keyboardShortcut(.cancelAction)
             }
-            .padding(.leading, isToolWindow && !isToolWindowFullScreen ? 76 : 18)
-            .padding(.trailing, 18)
-            .padding(.vertical, 14)
+            .padding(.horizontal, 18)
+            .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 14)
+            .padding(.bottom, 12)
             .background {
                 if isToolWindow {
                     TitlebarDragZoomArea()
@@ -434,14 +434,19 @@ struct CompareRevisionsSheet: View {
             }
         }
         .background {
-            if isToolWindow {
-                AmbientCanvasBackground(accentIndex: accentIndex)
-            } else {
+            if !isToolWindow {
                 GlassMenuTint().ignoresSafeArea()
             }
         }
         .presentationBackground(.ultraThinMaterial)
-        .frame(minWidth: 920, idealWidth: 1180, maxWidth: .infinity, minHeight: 580, idealHeight: 740, maxHeight: .infinity)
+        .frame(
+            minWidth: isToolWindow ? nil : 920,
+            idealWidth: isToolWindow ? nil : 1180,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 580,
+            idealHeight: isToolWindow ? nil : 740,
+            maxHeight: .infinity
+        )
         .sheet(item: $nestedInspector) { req in
             FileInspectorSheet(model: model, request: req)
         }
