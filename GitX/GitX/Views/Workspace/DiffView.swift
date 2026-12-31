@@ -1531,6 +1531,7 @@ private final class SideBySideDiffContainerView: NSView {
 
     private let leftDivider = NSView()
     private let rightDivider = NSView()
+    private var lastDividerColor: NSColor?
 
     var onLayout: ((CGFloat, CGFloat) -> Void)?
 
@@ -1593,6 +1594,8 @@ private final class SideBySideDiffContainerView: NSView {
     }
 
     func updateDividerColor(_ color: NSColor) {
+        if lastDividerColor == color { return }
+        lastDividerColor = color
         leftDivider.layer?.backgroundColor = color.cgColor
         rightDivider.layer?.backgroundColor = color.cgColor
     }

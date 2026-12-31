@@ -17,7 +17,7 @@ private final class DisplayLinkWindowFrameAnimator: NSObject {
         window: NSWindow,
         from startFrame: NSRect,
         to targetFrame: NSRect,
-        duration: TimeInterval = 0.24,
+        duration: TimeInterval = 0.38,
         onComplete: @escaping () -> Void
     ) {
         self.window = window
@@ -61,13 +61,12 @@ private final class DisplayLinkWindowFrameAnimator: NSObject {
         if let existing = startTimestamp {
             start = existing
         } else {
-            let initialStep = max(link.duration, 1.0 / Double(maxFPS))
-            start = link.timestamp - initialStep
+            start = link.timestamp
             startTimestamp = start
         }
 
-        let now = link.targetTimestamp > 0 ? link.targetTimestamp : link.timestamp
-        let rawProgress = min(1.0, max(0.0, (now - start) / duration))
+        let elapsed = max(0.0, link.timestamp - start)
+        let rawProgress = min(1.0, max(0.0, elapsed / duration))
 
         if rawProgress >= 1.0 {
             CATransaction.begin()
@@ -78,14 +77,15 @@ private final class DisplayLinkWindowFrameAnimator: NSObject {
             return
         }
 
-        let nextFrame = WindowTitlebarZoom.interpolatedFrame(
+        let interpolated = WindowTitlebarZoom.interpolatedFrame(
             from: startFrame,
             to: targetFrame,
             progress: rawProgress
         )
+        let aligned = WindowTitlebarZoom.alignedFrame(interpolated, scale: window.backingScaleFactor)
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        window.setFrame(nextFrame, display: false)
+        window.setFrame(aligned, display: false)
         CATransaction.commit()
     }
 
@@ -104,8 +104,47 @@ enum WindowTitlebarZoom {
     private static let activeAnimators = NSMapTable<NSWindow, DisplayLinkWindowFrameAnimator>.weakToStrongObjects()
 
     static func easedProgress(_ progress: Double) -> Double {
-        let t = min(1.0, max(0.0, progress))
-        return 1.0 - pow(1.0 - t, 3.0)
+        let x = min(1.0, max(0.0, progress))
+        if x == 0.0 || x == 1.0 { return x }
+
+        // Smooth cubic-bezier(0.32, 0.0, 0.18, 1.0): gentle launch, fluid glide, soft landing.
+        let x1 = 0.32, y1 = 0.0
+        let x2 = 0.18, y2 = 1.0
+
+        func sampleX(_ u: Double) -> Double {
+            let inv = 1.0 - u
+            return 3.0 * inv * inv * u * x1 + 3.0 * inv * u * u * x2 + u * u * u
+        }
+        func sampleDX(_ u: Double) -> Double {
+            let inv = 1.0 - u
+            return 3.0 * inv * inv * x1 + 6.0 * inv * u * (x2 - x1) + 3.0 * u * u * (1.0 - x2)
+        }
+        func sampleY(_ u: Double) -> Double {
+            let inv = 1.0 - u
+            return 3.0 * inv * inv * u * y1 + 3.0 * inv * u * u * y2 + u * u * u
+        }
+
+        var u = x
+        for _ in 0..<6 {
+            let dx = sampleDX(u)
+            if abs(dx) < 1e-6 { break }
+            let err = sampleX(u) - x
+            u = min(1.0, max(0.0, u - err / dx))
+        }
+        return min(1.0, max(0.0, sampleY(u)))
+    }
+
+    static func alignedFrame(_ frame: NSRect, scale: CGFloat) -> NSRect {
+        let factor = max(1.0, scale)
+        func align(_ value: CGFloat) -> CGFloat {
+            (value * factor).rounded() / factor
+        }
+        return NSRect(
+            x: align(frame.origin.x),
+            y: align(frame.origin.y),
+            width: align(frame.size.width),
+            height: align(frame.size.height)
+        )
     }
 
     static func interpolatedFrame(from start: NSRect, to target: NSRect, progress: Double) -> NSRect {
