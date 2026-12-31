@@ -205,7 +205,24 @@ internal static class AIPrivacyAndServiceTests
 
     private static async Task RunLocalGit(string dir, string[] args)
     {
-        var gitPath = Commands.FindGit();
-        await Commands.Run(gitPath, dir, args, CancellationToken.None);
+        var start = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            WorkingDirectory = dir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        var stdoutTask = p.StandardOutput.ReadToEndAsync();
+        var stderrTask = p.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask, p.WaitForExitAsync());
+        if (p.ExitCode != 0)
+        {
+            var err = stderrTask.Result.Trim();
+            throw new IOException(string.IsNullOrEmpty(err)
+                ? $"git {string.Join(' ', args)} failed ({p.ExitCode})"
+                : $"git {string.Join(' ', args)} failed ({p.ExitCode}): {err}");
+        }
     }
 }
