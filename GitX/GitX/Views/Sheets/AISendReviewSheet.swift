@@ -173,7 +173,7 @@ struct AISendReviewSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 640, height: 640)
+        .frame(minWidth: 540, idealWidth: 660, maxWidth: .infinity, minHeight: 460, idealHeight: 640, maxHeight: .infinity)
         .onDisappear {
             refreshTask?.cancel()
         }

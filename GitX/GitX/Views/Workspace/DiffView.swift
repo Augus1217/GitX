@@ -267,7 +267,7 @@ struct DiffView: View {
                 )
             }
         }
-        .glassCard(cornerRadius: 16, padding: 0)
+        .glassCard(cornerRadius: 16, padding: 0, shadowStyle: .lightweight(radius: 8))
         .onChange(of: diffStyleRaw) { _, _ in
             selectedGroups = []
         }
@@ -1531,6 +1531,7 @@ private final class SideBySideDiffContainerView: NSView {
 
     private let leftDivider = NSView()
     private let rightDivider = NSView()
+    private var lastDividerColor: NSColor?
 
     var onLayout: ((CGFloat, CGFloat) -> Void)?
 
@@ -1593,6 +1594,8 @@ private final class SideBySideDiffContainerView: NSView {
     }
 
     func updateDividerColor(_ color: NSColor) {
+        if lastDividerColor == color { return }
+        lastDividerColor = color
         leftDivider.layer?.backgroundColor = color.cgColor
         rightDivider.layer?.backgroundColor = color.cgColor
     }
@@ -1605,11 +1608,14 @@ private final class SideBySideDiffContainerView: NSView {
         let leftW = max(80, floor((totalW - gutterW - 2) / 2))
         let rightW = max(80, totalW - leftW - 1 - gutterW - 1)
 
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
         leftScrollView.frame = NSRect(x: 0, y: 0, width: leftW, height: totalH)
         leftDivider.frame = NSRect(x: leftW, y: 0, width: 1, height: totalH)
         gutterScrollView.frame = NSRect(x: leftW + 1, y: 0, width: gutterW, height: totalH)
         rightDivider.frame = NSRect(x: leftW + 1 + gutterW, y: 0, width: 1, height: totalH)
         rightScrollView.frame = NSRect(x: leftW + 1 + gutterW + 1, y: 0, width: rightW, height: totalH)
+        CATransaction.commit()
 
         // Keep center gutter bottom aligned with code panes when classic horizontal scrollbars are visible.
         let legacyBottomInset: CGFloat
@@ -1740,55 +1746,61 @@ private final class DiffTableView: NSTableView {
 
 // MARK: - Inline Highlight Helper
 
-private func drawDiffCodeText(
+private func buildDiffCodeAttributedString(
     _ displayString: String,
     line: DiffLine,
-    at origin: NSPoint,
     typography: CodeTypography,
     palette: DiffPalette
-) {
+) -> NSAttributedString {
     if line.highlightRanges.isEmpty {
-        (displayString as NSString).draw(
-            at: origin,
-            withAttributes: [
-                .font: typography.font,
-                .foregroundColor: palette.codeText
-            ]
-        )
-    } else {
-        let attr = NSMutableAttributedString(
+        return NSAttributedString(
             string: displayString,
             attributes: [
                 .font: typography.font,
                 .foregroundColor: palette.codeText
             ]
         )
-        let hlColor = line.kind == .addition ? palette.additionHighlight : palette.deletionHighlight
-        let totalLen = attr.length
-        let chars = Array(displayString)
-        for range in line.highlightRanges {
-            let lower = max(0, min(range.lowerBound, chars.count))
-            let upper = max(lower, min(range.upperBound, chars.count))
-            guard lower < upper else { continue }
-            let nsRange = NSRange(
-                displayString.index(displayString.startIndex, offsetBy: lower)..<displayString.index(displayString.startIndex, offsetBy: upper),
-                in: displayString
-            )
-            if NSMaxRange(nsRange) <= totalLen {
-                attr.addAttribute(.backgroundColor, value: hlColor, range: nsRange)
-            }
-        }
-        attr.draw(at: origin)
     }
+
+    let attr = NSMutableAttributedString(
+        string: displayString,
+        attributes: [
+            .font: typography.font,
+            .foregroundColor: palette.codeText
+        ]
+    )
+    let hlColor = line.kind == .addition ? palette.additionHighlight : palette.deletionHighlight
+    let totalLen = attr.length
+    let chars = Array(displayString)
+    for range in line.highlightRanges {
+        let lower = max(0, min(range.lowerBound, chars.count))
+        let upper = max(lower, min(range.upperBound, chars.count))
+        guard lower < upper else { continue }
+        let nsRange = NSRange(
+            displayString.index(displayString.startIndex, offsetBy: lower)..<displayString.index(displayString.startIndex, offsetBy: upper),
+            in: displayString
+        )
+        if NSMaxRange(nsRange) <= totalLen {
+            attr.addAttribute(.backgroundColor, value: hlColor, range: nsRange)
+        }
+    }
+    return attr
 }
 
 // MARK: - Direct-Draw DiffLineCellView (Zero Subview Overhead)
 
 private final class DiffLineCellView: NSTableCellView {
-    var typography = CodeTypography.standard
+    var typography = CodeTypography.standard {
+        didSet {
+            if oldValue.font.pointSize != typography.font.pointSize {
+                rebuildCachedCodeText()
+            }
+        }
+    }
     private var line: DiffLine?
     private var palette: DiffPalette = .light
     private var displayString: String = ""
+    private var cachedCodeText: NSAttributedString?
 
     override var isFlipped: Bool { true }
 
@@ -1796,7 +1808,21 @@ private final class DiffLineCellView: NSTableCellView {
         self.line = line
         self.palette = palette
         self.displayString = DiffRenderCache.displayText(for: line.content, language: language)
+        rebuildCachedCodeText()
         needsDisplay = true
+    }
+
+    private func rebuildCachedCodeText() {
+        guard let line else {
+            cachedCodeText = nil
+            return
+        }
+        cachedCodeText = buildDiffCodeAttributedString(
+            displayString,
+            line: line,
+            typography: typography,
+            palette: palette
+        )
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1859,17 +1885,24 @@ private final class DiffLineCellView: NSTableCellView {
         )
 
         let codeOrigin = NSPoint(x: DiffRenderCache.gutterWidth + 12, y: yText)
-        drawDiffCodeText(displayString, line: line, at: codeOrigin, typography: typography, palette: palette)
+        cachedCodeText?.draw(at: codeOrigin)
     }
 }
 
 // MARK: - Direct-Draw SideBySideCodeCellView & SideBySideGutterCellView
 
 private final class SideBySideCodeCellView: NSTableCellView {
-    var typography = CodeTypography.standard
+    var typography = CodeTypography.standard {
+        didSet {
+            if oldValue.font.pointSize != typography.font.pointSize {
+                rebuildCachedCodeText()
+            }
+        }
+    }
     private var line: DiffLine?
     private var palette: DiffPalette = .light
     private var displayString: String = ""
+    private var cachedCodeText: NSAttributedString?
 
     override var isFlipped: Bool { true }
 
@@ -1877,7 +1910,21 @@ private final class SideBySideCodeCellView: NSTableCellView {
         self.line = line
         self.palette = palette
         self.displayString = line.map { DiffRenderCache.displayText(for: $0.content, language: language) } ?? ""
+        rebuildCachedCodeText()
         needsDisplay = true
+    }
+
+    private func rebuildCachedCodeText() {
+        guard let line else {
+            cachedCodeText = nil
+            return
+        }
+        cachedCodeText = buildDiffCodeAttributedString(
+            displayString,
+            line: line,
+            typography: typography,
+            palette: palette
+        )
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -1920,7 +1967,7 @@ private final class SideBySideCodeCellView: NSTableCellView {
             ]
         )
 
-        drawDiffCodeText(displayString, line: line, at: NSPoint(x: DiffRenderCache.sideCodePrefixWidth, y: yText), typography: typography, palette: palette)
+        cachedCodeText?.draw(at: NSPoint(x: DiffRenderCache.sideCodePrefixWidth, y: yText))
     }
 }
 

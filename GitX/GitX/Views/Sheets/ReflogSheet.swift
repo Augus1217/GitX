@@ -202,6 +202,8 @@ struct ReflogSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.isPresentedInToolWindow) private var isToolWindow
+    @Environment(\.isToolWindowFullScreen) private var isToolWindowFullScreen
 
     @State private var vm: ReflogSheetViewModel
     @State private var recoverTarget: GitReflogEntry? = nil
@@ -251,8 +253,19 @@ struct ReflogSheet: View {
             }
             .padding(14)
         }
-        .frame(minWidth: 940, idealWidth: 1140, minHeight: 580, idealHeight: 720)
-        .background(GitXTheme.canvasBackground(scheme: scheme))
+        .frame(
+            minWidth: isToolWindow ? nil : 860,
+            idealWidth: isToolWindow ? nil : 1140,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 540,
+            idealHeight: isToolWindow ? nil : 720,
+            maxHeight: .infinity
+        )
+        .background {
+            if !isToolWindow {
+                GitXTheme.canvasBackground(scheme: scheme)
+            }
+        }
         .onAppear { vm.load(reset: true) }
         .onDisappear { vm.cancelTasks() }
         .sheet(item: $recoverTarget) { entry in
@@ -335,7 +348,13 @@ struct ReflogSheet: View {
                 .buttonStyle(GlassSecondaryButtonStyle(size: .compact))
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 12)
+        .padding(.bottom, 12)
+        .background {
+            if isToolWindow {
+                TitlebarDragZoomArea()
+            }
+        }
     }
 
     private var filterBar: some View {
@@ -881,7 +900,7 @@ struct ReflogSheet: View {
             }
         }
         .padding(20)
-        .frame(width: 440)
+        .frame(minWidth: 400, idealWidth: 440, maxWidth: .infinity)
         .background(GitXTheme.canvasBackground(scheme: scheme))
     }
 

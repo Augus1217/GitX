@@ -80,6 +80,6 @@ struct GlassConfirmSheet: View {
                 }
             }
         }
-        .frame(width: 440)
+        .frame(minWidth: 400, idealWidth: 440, maxWidth: .infinity)
     }
 }

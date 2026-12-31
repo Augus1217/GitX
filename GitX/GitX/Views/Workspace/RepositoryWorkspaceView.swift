@@ -4,6 +4,7 @@ struct RepositoryWorkspaceView: View {
     @Environment(\.interfaceLayout) private var metrics
     @Bindable var model: RepositoryWorkspaceModel
     @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
     @State private var statsScroll = ScrollActivityTracker()
@@ -163,14 +164,20 @@ struct RepositoryWorkspaceView: View {
         .sheet(item: $confirmDialog) { data in
             GlassConfirmSheet(data: data)
         }
-        .sheet(item: $model.activeFileInspector) { request in
-            FileInspectorSheet(model: model, request: request)
+        .onChange(of: model.activeFileInspector, initial: true) { _, request in
+            guard let request else { return }
+            model.activeFileInspector = nil
+            openToolWindow(.fileInspector(request))
         }
-        .sheet(item: $model.activeCompareRequest) { request in
-            CompareRevisionsSheet(model: model, request: request)
+        .onChange(of: model.activeCompareRequest, initial: true) { _, request in
+            guard let request else { return }
+            model.activeCompareRequest = nil
+            openToolWindow(.compare(request))
         }
-        .sheet(isPresented: $model.showReflogSheet) {
-            ReflogSheet(model: model)
+        .onChange(of: model.showReflogSheet, initial: true) { _, show in
+            guard show else { return }
+            model.showReflogSheet = false
+            openToolWindow(.reflog)
         }
         .sheet(item: $model.activeContainingRefsRequest) { request in
             CommitContainingRefsSheet(model: model, request: request)
@@ -180,11 +187,20 @@ struct RepositoryWorkspaceView: View {
                 model.pendingDetachedHeadLeave = nil
             }
         }
-        .sheet(item: $model.activeInteractiveRebaseRequest) { request in
-            InteractiveRebaseSheet(model: model, request: request)
+        .onChange(of: model.activeInteractiveRebaseRequest, initial: true) { _, request in
+            guard let request else { return }
+            model.activeInteractiveRebaseRequest = nil
+            openToolWindow(.interactiveRebase(request))
         }
         .task {
             await model.loadInitialIfNeeded()
+        }
+    }
+
+    private func openToolWindow(_ kind: WorkspaceToolWindowKind) {
+        let result = store.openToolWindow(for: model.repository.id, kind: kind)
+        if !result.reusedExisting {
+            openWindow(id: "workspace-tool-window", value: result.id)
         }
     }
 

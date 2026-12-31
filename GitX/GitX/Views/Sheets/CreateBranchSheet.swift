@@ -123,7 +123,7 @@ struct CreateBranchSheet: View {
                     .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 492)
+        .frame(minWidth: 440, idealWidth: 492, maxWidth: .infinity)
         .disabled(isSubmitting)
         .interactiveDismissDisabled(isSubmitting)
         .task {

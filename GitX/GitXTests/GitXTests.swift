@@ -1812,6 +1812,38 @@ struct WindowTitlebarZoomTests {
         #expect(clampedResult.targetFrame.width == 1280)
         #expect(clampedResult.targetFrame.height == 760)
     }
+
+    @Test func easedProgressAndInterpolatedFrameSupportSmoothZoom() {
+        #expect(WindowTitlebarZoom.easedProgress(-0.5) == 0)
+        #expect(WindowTitlebarZoom.easedProgress(0) == 0)
+        #expect(WindowTitlebarZoom.easedProgress(1) == 1)
+        #expect(WindowTitlebarZoom.easedProgress(1.5) == 1)
+
+        // Smooth ease-in-out curve starts gently (no abrupt jump) and rises monotonically.
+        let p10 = WindowTitlebarZoom.easedProgress(0.10)
+        let p25 = WindowTitlebarZoom.easedProgress(0.25)
+        let p50 = WindowTitlebarZoom.easedProgress(0.50)
+        let p75 = WindowTitlebarZoom.easedProgress(0.75)
+        let p90 = WindowTitlebarZoom.easedProgress(0.90)
+        #expect(p10 > 0 && p10 < 0.08)
+        #expect(p10 < p25 && p25 < p50 && p50 < p75 && p75 < p90 && p90 < 1.0)
+
+        let start = NSRect(x: 100, y: 100, width: 900, height: 600)
+        let target = NSRect(x: 0, y: 25, width: 1728, height: 1055)
+        #expect(WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 0) == start)
+        #expect(WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 1) == target)
+
+        let mid = WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 0.5)
+        #expect(mid.width > start.width && mid.width < target.width)
+        #expect(mid.height > start.height && mid.height < target.height)
+        #expect(mid.minX < start.minX && mid.minX > target.minX)
+
+        // Backing-pixel alignment snaps to 0.5pt steps on 2x Retina displays.
+        let aligned2x = WindowTitlebarZoom.alignedFrame(NSRect(x: 10.2, y: 20.74, width: 100.3, height: 50.8), scale: 2.0)
+        #expect(aligned2x == NSRect(x: 10.0, y: 20.5, width: 100.5, height: 51.0))
+        let aligned1x = WindowTitlebarZoom.alignedFrame(NSRect(x: 10.2, y: 20.74, width: 100.3, height: 50.8), scale: 0)
+        #expect(aligned1x == NSRect(x: 10.0, y: 21.0, width: 100.0, height: 51.0))
+    }
 }
 
 struct GlassContextMenuLayoutTests {

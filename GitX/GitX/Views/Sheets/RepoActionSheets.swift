@@ -50,7 +50,7 @@ struct NewGroupSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 420)
+        .frame(minWidth: 380, idealWidth: 420, maxWidth: .infinity)
     }
 
     private func createIfValid() {
@@ -136,7 +136,7 @@ struct RenameGroupSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 420)
+        .frame(minWidth: 380, idealWidth: 420, maxWidth: .infinity)
         .onAppear {
             isNameFocused = true
         }
@@ -214,7 +214,7 @@ struct SaveStashSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 440)
+        .frame(minWidth: 400, idealWidth: 440, maxWidth: .infinity)
     }
 
     private func submit() {
@@ -292,7 +292,7 @@ struct CreateTagSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 440)
+        .frame(minWidth: 400, idealWidth: 440, maxWidth: .infinity)
     }
 
     private func submit() {
@@ -477,7 +477,7 @@ struct RepoSettingsSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 580, height: 520)
+        .frame(minWidth: 520, idealWidth: 600, maxWidth: .infinity, minHeight: 440, idealHeight: 540, maxHeight: .infinity)
         .task {
             let live = store.repository(withId: model.repository.id) ?? model.repository
             aiProfileName = live.aiProfileName

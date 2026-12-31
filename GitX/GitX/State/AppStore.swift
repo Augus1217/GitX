@@ -50,9 +50,11 @@ final class AppStore {
     var windowSessions: [UUID: WindowSession] = [:]
     var activeWindowId: UUID?
     var activeTabDrag: ActiveTabDragState? = nil
+    var toolWindowSessions: [UUID: WorkspaceToolWindowSession] = [:]
 
     private var workspaceCache: [UUID: RepositoryWorkspaceModel] = [:]
     private var windowRegistry: [UUID: WeakWindowBox] = [:]
+    private var toolWindowRegistry: [UUID: WeakWindowBox] = [:]
     private var pendingWindowOrigins: [UUID: NSPoint] = [:]
     private var isBootstrappingStore: Bool = true
 
@@ -399,6 +401,44 @@ final class AppStore {
         windowRegistry[sessionId]?.window?.frame
     }
 
+    // MARK: - Standalone Tool Windows
+
+    @discardableResult
+    func openToolWindow(
+        for repositoryId: UUID,
+        kind: WorkspaceToolWindowKind
+    ) -> (id: UUID, reusedExisting: Bool) {
+        let candidate = WorkspaceToolWindowSession(id: UUID(), repositoryId: repositoryId, kind: kind)
+        if let existing = toolWindowSessions.values.first(where: { $0.matchesExisting(candidate) }) {
+            if let window = toolWindowRegistry[existing.id]?.window {
+                if window.isMiniaturized {
+                    window.deminiaturize(nil)
+                }
+                window.makeKeyAndOrderFront(nil)
+                NSApp?.activate(ignoringOtherApps: true)
+                return (existing.id, true)
+            }
+            return (existing.id, false)
+        }
+        toolWindowSessions[candidate.id] = candidate
+        return (candidate.id, false)
+    }
+
+    func toolWindowSession(for id: UUID) -> WorkspaceToolWindowSession? {
+        toolWindowSessions[id]
+    }
+
+    func registerToolWindow(_ window: NSWindow, for id: UUID) {
+        toolWindowRegistry[id] = WeakWindowBox(window)
+    }
+
+    func unregisterToolWindow(_ id: UUID) {
+        toolWindowRegistry.removeValue(forKey: id)
+        if let removed = toolWindowSessions.removeValue(forKey: id) {
+            evictWorkspaceIfUnused(removed.repositoryId)
+        }
+    }
+
     // MARK: - Active Tabs & Workspace Cache
 
     func workspaceModel(for repo: SavedRepository) -> RepositoryWorkspaceModel {
@@ -412,6 +452,7 @@ final class AppStore {
 
     private func evictWorkspaceIfUnused(_ repoId: UUID) {
         let stillOpenSomewhere = windowSessions.values.contains { $0.openTabRepoIds.contains(repoId) }
+            || toolWindowSessions.values.contains { $0.repositoryId == repoId }
         if !stillOpenSomewhere, let model = workspaceCache.removeValue(forKey: repoId) {
             model.stopWatching()
         }

@@ -184,7 +184,6 @@ struct AmbientCanvasBackground: View {
                 endRadius: 560
             )
         }
-        .drawingGroup()
         .ignoresSafeArea()
     }
 }
@@ -805,6 +804,7 @@ struct GlassSheetContainer<Header: View, Content: View, Footer: View>: View {
                     .padding(.vertical, 14)
             }
         }
+        .background(ResizableSheetWindowConfigurator())
         .presentationBackground(.ultraThinMaterial)
     }
 }

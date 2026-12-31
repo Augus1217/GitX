@@ -49,7 +49,7 @@ struct RejectedPushSheet: View {
             }
         }
         .disabled(model.isBusy)
-        .frame(width: 480)
+        .frame(minWidth: 440, idealWidth: 480, maxWidth: .infinity)
     }
 
     private func ref(_ title: String, _ name: String) -> some View {

@@ -149,7 +149,7 @@ struct ScanReposSheet: View {
                 .disabled(selectedPaths.isEmpty)
             }
         }
-        .frame(width: 600, height: 520)
+        .frame(minWidth: 520, idealWidth: 620, maxWidth: .infinity, minHeight: 420, idealHeight: 540, maxHeight: .infinity)
     }
 
     private func scan() {

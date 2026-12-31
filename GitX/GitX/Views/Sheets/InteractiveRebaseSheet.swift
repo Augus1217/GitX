@@ -8,6 +8,8 @@ struct InteractiveRebaseSheet: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.isPresentedInToolWindow) private var isToolWindow
+    @Environment(\.isToolWindowFullScreen) private var isToolWindowFullScreen
 
     @State private var snapshot: InteractiveRebaseSnapshot?
     @State private var originalEntries: [InteractiveRebaseEntry] = []
@@ -47,8 +49,19 @@ struct InteractiveRebaseSheet: View {
             GlassHairlineDivider()
             footerBar
         }
-        .frame(minWidth: 780, idealWidth: 920, minHeight: 540, idealHeight: 660)
-        .background(GitXTheme.canvasBackground(scheme: scheme))
+        .frame(
+            minWidth: isToolWindow ? nil : 740,
+            idealWidth: isToolWindow ? nil : 920,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 520,
+            idealHeight: isToolWindow ? nil : 660,
+            maxHeight: .infinity
+        )
+        .background {
+            if !isToolWindow {
+                GitXTheme.canvasBackground(scheme: scheme)
+            }
+        }
         .task {
             autoStash = hasDirtyChanges
             await loadCommits()
@@ -86,7 +99,13 @@ struct InteractiveRebaseSheet: View {
                 .disabled(isRunning)
         }
         .padding(.horizontal, 18)
-        .padding(.vertical, 12)
+        .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 12)
+        .padding(.bottom, 12)
+        .background {
+            if isToolWindow {
+                TitlebarDragZoomArea()
+            }
+        }
     }
 
     private var summaryStrip: some View {

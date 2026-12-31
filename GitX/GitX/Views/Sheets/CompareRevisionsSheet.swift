@@ -219,9 +219,13 @@ struct CompareRevisionsSheet: View {
     @Bindable var model: RepositoryWorkspaceModel
     let request: CompareRequest
 
+    @Environment(AppStore.self) private var store
+    @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
     @Environment(\.colorScheme) private var scheme
     @Environment(\.appLanguage) private var lang
+    @Environment(\.isPresentedInToolWindow) private var isToolWindow
+    @Environment(\.isToolWindowFullScreen) private var isToolWindowFullScreen
 
     @State private var vm: CompareRevisionsViewModel
     @State private var nestedInspector: FileInspectorRequest?
@@ -289,7 +293,13 @@ struct CompareRevisionsSheet: View {
                 .keyboardShortcut(.cancelAction)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 14)
+            .padding(.top, isToolWindow && !isToolWindowFullScreen ? 4 : 14)
+            .padding(.bottom, 12)
+            .background {
+                if isToolWindow {
+                    TitlebarDragZoomArea()
+                }
+            }
 
             GlassHairlineDivider()
 
@@ -377,14 +387,16 @@ struct CompareRevisionsSheet: View {
                         onShowFileHistory: vm.selectedFile.map { file in
                             {
                                 let rev = vm.target.isWorkingTree ? (vm.base.isWorkingTree ? nil : vm.base.ref) : vm.target.ref
-                                nestedInspector = FileInspectorRequest(mode: .history, filePath: file.path, initialRevision: rev)
+                                let req = FileInspectorRequest(mode: .history, filePath: file.path, initialRevision: rev)
+                                openNestedInspector(req)
                             }
                         },
                         onShowBlame: vm.selectedFile.flatMap { file -> (() -> Void)? in
                             guard file.status != "D" else { return nil }
                             return {
                                 let rev = vm.target.isWorkingTree ? nil : vm.target.ref
-                                nestedInspector = FileInspectorRequest(mode: .blame, filePath: file.path, initialRevision: rev)
+                                let req = FileInspectorRequest(mode: .blame, filePath: file.path, initialRevision: rev)
+                                openNestedInspector(req)
                             }
                         },
                         imageSource: vm.selectedFile.flatMap { file -> ImageDiffSource? in
@@ -421,9 +433,20 @@ struct CompareRevisionsSheet: View {
                 .padding(.bottom, 16)
             }
         }
-        .background { GlassMenuTint().ignoresSafeArea() }
+        .background {
+            if !isToolWindow {
+                GlassMenuTint().ignoresSafeArea()
+            }
+        }
         .presentationBackground(.ultraThinMaterial)
-        .frame(minWidth: 1000, idealWidth: 1180, minHeight: 640, idealHeight: 720)
+        .frame(
+            minWidth: isToolWindow ? nil : 920,
+            idealWidth: isToolWindow ? nil : 1180,
+            maxWidth: .infinity,
+            minHeight: isToolWindow ? nil : 580,
+            idealHeight: isToolWindow ? nil : 740,
+            maxHeight: .infinity
+        )
         .sheet(item: $nestedInspector) { req in
             FileInspectorSheet(model: model, request: req)
         }
@@ -433,6 +456,17 @@ struct CompareRevisionsSheet: View {
         }
         .onDisappear {
             vm.cancelTasks()
+        }
+    }
+
+    private func openNestedInspector(_ request: FileInspectorRequest) {
+        if isToolWindow {
+            let result = store.openToolWindow(for: model.repository.id, kind: .fileInspector(request))
+            if !result.reusedExisting {
+                openWindow(id: "workspace-tool-window", value: result.id)
+            }
+        } else {
+            nestedInspector = request
         }
     }
 
@@ -627,7 +661,7 @@ struct CompareRevisionsSheet: View {
                 }
             }
         }
-        .glassCard(cornerRadius: 16, padding: 0)
+        .glassCard(cornerRadius: 16, padding: 0, shadowStyle: .lightweight(radius: 8))
     }
 
     private func compareFileRow(_ file: CompareFileStat, accent: Color, indent: CGFloat, showDir: Bool) -> some View {

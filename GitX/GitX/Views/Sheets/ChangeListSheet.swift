@@ -206,7 +206,7 @@ struct ChangeListSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 470)
+        .frame(minWidth: 420, idealWidth: 470, maxWidth: .infinity)
         .onAppear {
             if let editingList {
                 name = editingList.name

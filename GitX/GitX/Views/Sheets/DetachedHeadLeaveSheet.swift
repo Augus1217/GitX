@@ -179,7 +179,7 @@ struct DetachedHeadLeaveSheet: View {
                 .keyboardShortcut(.defaultAction)
             }
         }
-        .frame(width: 510)
+        .frame(minWidth: 460, idealWidth: 510, maxWidth: .infinity)
         .disabled(isSubmitting)
         .interactiveDismissDisabled(isSubmitting)
         .onAppear {

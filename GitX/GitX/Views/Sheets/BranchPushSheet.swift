@@ -53,7 +53,7 @@ struct BranchPushSheet: View {
         }
         .disabled(submitting)
         .interactiveDismissDisabled(submitting)
-        .frame(width: 460)
+        .frame(minWidth: 420, idealWidth: 460, maxWidth: .infinity)
     }
 
     private func option(_ value: BranchPush.Target, title: String, path: String) -> some View {
