@@ -15,6 +15,7 @@ struct SettingsView: View {
     @State private var isTestingAI = false
     @State private var modelList = AIModelList()
     @State private var modelRefresh = 0
+    @State private var isFullScreen = false
 
     private enum SettingsTab: String, CaseIterable, Identifiable {
         case general
@@ -81,9 +82,9 @@ struct SettingsView: View {
                     )
                     .fixedSize()
                 }
-                .padding(.leading, 76)
+                .padding(.leading, isFullScreen ? 20 : 76)
                 .padding(.trailing, 20)
-                .padding(.top, 8)
+                .padding(.top, isFullScreen ? 12 : 8)
                 .padding(.bottom, 6)
                 .background(TitlebarDragZoomArea())
 
@@ -109,7 +110,7 @@ struct SettingsView: View {
             .ignoresSafeArea(edges: .top)
         }
         .frame(minWidth: 560, idealWidth: 660, maxWidth: .infinity, minHeight: 460, idealHeight: 580, maxHeight: .infinity)
-        .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode))
+        .background(SettingsWindowConfigurator(themeMode: store.settings.themeMode, isFullScreen: $isFullScreen))
         .animation(.spring(response: 0.28, dampingFraction: 0.86), value: selectedTab)
         .onChange(of: store.settings.aiConfig) { _, _ in
             testResultText = nil
@@ -1071,53 +1072,144 @@ private struct SettingsInputRow<Field: View>: View {
 
 // MARK: - Transparent Titlebar & Live Appearance Sync
 
+@MainActor
 private final class SettingsWindowAccessorNSView: NSView {
     var onWindowReady: ((NSWindow) -> Void)?
+    var onFullScreenChanged: ((Bool) -> Void)?
     weak var lastConfiguredWindow: NSWindow?
     var lastThemeMode: AppThemeMode?
+    private var observers: [NSObjectProtocol] = []
+    private weak var observedWindow: NSWindow?
+
+    override func viewWillMove(toWindow newWindow: NSWindow?) {
+        if newWindow == nil {
+            removeObservers()
+            lastConfiguredWindow = nil
+        }
+        super.viewWillMove(toWindow: newWindow)
+    }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
             onWindowReady?(window)
+            installObservers(for: window)
         } else {
+            removeObservers()
             lastConfiguredWindow = nil
         }
+    }
+
+    func installObservers(for window: NSWindow) {
+        if observedWindow === window && !observers.isEmpty { return }
+        removeObservers()
+        observedWindow = window
+
+        let center = NotificationCenter.default
+        let enterNames: [NSNotification.Name] = [
+            NSWindow.willEnterFullScreenNotification,
+            NSWindow.didEnterFullScreenNotification
+        ]
+        let exitNames: [NSNotification.Name] = [
+            NSWindow.willExitFullScreenNotification,
+            NSWindow.didExitFullScreenNotification
+        ]
+
+        for name in enterNames {
+            let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onFullScreenChanged?(true)
+                }
+            }
+            observers.append(token)
+        }
+        for name in exitNames {
+            let token = center.addObserver(forName: name, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    self?.onFullScreenChanged?(false)
+                }
+            }
+            observers.append(token)
+        }
+    }
+
+    func removeObservers() {
+        let center = NotificationCenter.default
+        for token in observers {
+            center.removeObserver(token)
+        }
+        observers.removeAll()
+        observedWindow = nil
     }
 }
 
 private struct SettingsWindowConfigurator: NSViewRepresentable {
     let themeMode: AppThemeMode
+    @Binding var isFullScreen: Bool
 
     func makeNSView(context: Context) -> SettingsWindowAccessorNSView {
         let view = SettingsWindowAccessorNSView()
+        let binding = $isFullScreen
         view.onWindowReady = { [weak view] window in
             configure(window)
             view?.lastConfiguredWindow = window
             view?.lastThemeMode = themeMode
+            let fullScreen = window.styleMask.contains(.fullScreen)
+            if binding.wrappedValue != fullScreen {
+                binding.wrappedValue = fullScreen
+            }
+        }
+        view.onFullScreenChanged = { fullScreen in
+            if binding.wrappedValue != fullScreen {
+                binding.wrappedValue = fullScreen
+            }
         }
         DispatchQueue.main.async {
             if let window = view.window {
                 configure(window)
                 view.lastConfiguredWindow = window
                 view.lastThemeMode = themeMode
+                view.installObservers(for: window)
+                let fullScreen = window.styleMask.contains(.fullScreen)
+                if binding.wrappedValue != fullScreen {
+                    binding.wrappedValue = fullScreen
+                }
             }
         }
         return view
     }
 
     func updateNSView(_ nsView: SettingsWindowAccessorNSView, context: Context) {
+        let binding = $isFullScreen
         nsView.onWindowReady = { [weak nsView] window in
             configure(window)
             nsView?.lastConfiguredWindow = window
             nsView?.lastThemeMode = themeMode
+            let fullScreen = window.styleMask.contains(.fullScreen)
+            if binding.wrappedValue != fullScreen {
+                binding.wrappedValue = fullScreen
+            }
+        }
+        nsView.onFullScreenChanged = { fullScreen in
+            if binding.wrappedValue != fullScreen {
+                binding.wrappedValue = fullScreen
+            }
         }
         if let window = nsView.window,
            nsView.lastConfiguredWindow !== window || nsView.lastThemeMode != themeMode {
             configure(window)
             nsView.lastConfiguredWindow = window
             nsView.lastThemeMode = themeMode
+            nsView.installObservers(for: window)
+            let fullScreen = window.styleMask.contains(.fullScreen)
+            if binding.wrappedValue != fullScreen {
+                binding.wrappedValue = fullScreen
+            }
         }
+    }
+
+    static func dismantleNSView(_ nsView: SettingsWindowAccessorNSView, coordinator: ()) {
+        nsView.removeObservers()
     }
 
     private func configure(_ window: NSWindow) {
@@ -1136,8 +1228,8 @@ private struct SettingsWindowConfigurator: NSViewRepresentable {
         if window.titlebarSeparatorStyle != .none {
             window.titlebarSeparatorStyle = .none
         }
-        if !window.isMovableByWindowBackground {
-            window.isMovableByWindowBackground = true
+        if window.isMovableByWindowBackground {
+            window.isMovableByWindowBackground = false
         }
 
         let targetAppearanceName: NSAppearance.Name?
