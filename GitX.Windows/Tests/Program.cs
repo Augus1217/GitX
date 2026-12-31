@@ -1323,6 +1323,7 @@ try
     WindowsParityTests.Run(root, Check);
     HistoryColumnLayoutTests.Run(root, Check);
     await SafeDirectoryTests.Run(root, Check);
+    WindowLayoutAndGeometryTests.Run(root, Check);
 
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();
