@@ -603,6 +603,7 @@ public sealed partial class MainWindow
     {
         Cancel,
         ShowAll,
+        CreateBranchFirst,
         Commit
     }
 
@@ -661,8 +662,8 @@ public sealed partial class MainWindow
         FilteredCommitNoticeBanner.Visibility = Visibility.Visible;
     }
 
-    private sealed record ScopeReviewItem(string Path, string? Badge, string? Glyph, Color Tint);
-    private sealed record ScopeReviewSection(string? Title, Color Tint, ScopeReviewItem[] Items);
+    private sealed record ScopeReviewItem(string Path, string? Badge, string? Glyph, Color Tint, string? Detail = null);
+    private sealed record ScopeReviewSection(string? Title, Color Tint, ScopeReviewItem[] Items, string? Advice = null);
 
     private StackPanel BuildFileScopeReviewBody(
         string title,
@@ -671,7 +672,9 @@ public sealed partial class MainWindow
         Color headerColor,
         ScopeReviewSection[] sections,
         string? warningText = null,
-        string? emptyMessage = null)
+        string? emptyMessage = null,
+        string? warningActionText = null,
+        Action? onWarningAction = null)
     {
         var dark = IsDark;
         var body = new StackPanel { Spacing = 12, MinWidth = 440 };
@@ -681,6 +684,29 @@ public sealed partial class MainWindow
         {
             var warning = SheetWarningBanner(out var warningBlock);
             SetSheetWarning(warning, warningBlock, warningText);
+            if (!string.IsNullOrEmpty(warningActionText) && onWarningAction != null)
+            {
+                var actionBtn = new Button
+                {
+                    Content = warningActionText,
+                    Padding = new Thickness(8, 2, 8, 2),
+                    FontSize = 11,
+                    CornerRadius = new CornerRadius(6),
+                    Background = GitXPalette.TransparentBrush,
+                    BorderThickness = new Thickness(0),
+                    Foreground = GitXPalette.AccentBrush(dark),
+                    HorizontalAlignment = HorizontalAlignment.Left
+                };
+                actionBtn.Click += (_, _) => onWarningAction();
+                var stack = new StackPanel { Spacing = 4 };
+                if (warning.Child is UIElement existingChild)
+                {
+                    warning.Child = null;
+                    stack.Children.Add(existingChild);
+                }
+                stack.Children.Add(actionBtn);
+                warning.Child = stack;
+            }
             body.Children.Add(warning);
         }
 
@@ -731,6 +757,16 @@ public sealed partial class MainWindow
                     Color.FromArgb(30, section.Tint.R, section.Tint.G, section.Tint.B),
                     10));
                 secStack.Children.Add(headRow);
+                if (!string.IsNullOrEmpty(section.Advice))
+                {
+                    secStack.Children.Add(new TextBlock
+                    {
+                        Text = section.Advice,
+                        FontSize = 10.5,
+                        Foreground = GitXPalette.TextSecondary(dark),
+                        TextWrapping = TextWrapping.Wrap
+                    });
+                }
             }
 
             foreach (var item in section.Items)
@@ -738,6 +774,7 @@ public sealed partial class MainWindow
                 var row = new Grid { ColumnSpacing = 8 };
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
                 row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
                 if (!string.IsNullOrEmpty(item.Glyph))
                 {
@@ -766,14 +803,15 @@ public sealed partial class MainWindow
                 {
                     var badge = new Border
                     {
-                        Width = 16, Height = 16, CornerRadius = new CornerRadius(4),
+                        MinWidth = 16, Height = 16, CornerRadius = new CornerRadius(4),
+                        Padding = new Thickness(item.Badge.Length > 2 ? 4 : 0, 0, item.Badge.Length > 2 ? 4 : 0, 0),
                         Background = GitXPalette.GetBrush(Color.FromArgb(32, item.Tint.R, item.Tint.G, item.Tint.B)),
                         VerticalAlignment = VerticalAlignment.Center,
                         Child = new TextBlock
                         {
                             Text = item.Badge,
                             FontFamily = GitXPalette.MonoFont,
-                            FontSize = 10,
+                            FontSize = item.Badge.Length > 2 ? 8.5 : 10,
                             FontWeight = Microsoft.UI.Text.FontWeights.Bold,
                             Foreground = GitXPalette.GetBrush(item.Tint),
                             HorizontalAlignment = HorizontalAlignment.Center,
@@ -806,6 +844,19 @@ public sealed partial class MainWindow
                     };
                     Grid.SetColumnSpan(pathText, 2);
                     row.Children.Add(pathText);
+                }
+                if (!string.IsNullOrEmpty(item.Detail))
+                {
+                    var detailText = new TextBlock
+                    {
+                        Text = item.Detail,
+                        FontFamily = GitXPalette.MonoFont,
+                        FontSize = 10.5,
+                        Foreground = GitXPalette.TextSecondary(dark),
+                        VerticalAlignment = VerticalAlignment.Center
+                    };
+                    Grid.SetColumn(detailText, 2);
+                    row.Children.Add(detailText);
                 }
                 secStack.Children.Add(row);
             }
@@ -932,8 +983,14 @@ public sealed partial class MainWindow
     private async Task<FilteredCommitDecision> ConfirmFilteredCommitDialogAsync(FilteredCommitReview review)
     {
         var amber = Color.FromArgb(255, 0xF5, 0x9E, 0x0B);
+        var red = Color.FromArgb(255, 0xEF, 0x44, 0x44);
         var count = review.HiddenPaths.Length;
         var total = review.TotalFileCount;
+        var risks = review.Risks;
+        bool hasHidden = count > 0;
+        bool hasRisks = risks is { IsEmpty: false };
+        bool chinese = State.Language != "en";
+
         string actionTitle = review.Amend
             ? (review.Push ? T("修补并推送", "Amend & Push") : T("继续修补", "Amend"))
             : (review.Push ? T("提交并推送", "Commit & Push") : T("继续提交", "Commit"));
@@ -941,24 +998,95 @@ public sealed partial class MainWindow
         var dialog = new ContentDialog
         {
             PrimaryButtonText = actionTitle,
-            SecondaryButtonText = T("查看全部文件", "Show All Files"),
             CloseButtonText = T("取消", "Cancel"),
             DefaultButton = ContentDialogButton.Primary
         };
-        ConfigureSheetDialog(dialog, 480);
+        if (hasHidden)
+            dialog.SecondaryButtonText = T("查看全部文件", "Show All Files");
+        ConfigureSheetDialog(dialog, 500);
 
-        var section = new ScopeReviewSection(
-            null, amber,
-            review.HiddenPaths.Select(p => new ScopeReviewItem(p, null, null, amber)).ToArray());
+        List<ScopeReviewSection> sections = [];
+        if (hasHidden)
+        {
+            sections.Add(new ScopeReviewSection(
+                hasRisks ? T("被筛选隐藏的文件", "Hidden by Filter") : null,
+                amber,
+                review.HiddenPaths.Select(p => new ScopeReviewItem(p, null, null, amber)).ToArray()));
+        }
+        if (risks != null)
+        {
+            if (risks.LargeFiles.Length > 0)
+            {
+                sections.Add(new ScopeReviewSection(
+                    T("超大文件", "Large Files"),
+                    red,
+                    risks.LargeFiles.Select(f => new ScopeReviewItem(
+                        f.Path, null, "\uE7BA", red, PreCommitRiskAnalyzer.FormatByteSize(f.ByteSize))).ToArray(),
+                    T("建议移出仓库、加入 .gitignore 或使用 Git LFS。",
+                      "Consider removing from repo, ignoring, or tracking with Git LFS.")));
+            }
+            if (risks.CrlfFiles.Length > 0)
+            {
+                sections.Add(new ScopeReviewSection(
+                    T("CRLF 换行符", "CRLF Line Endings"),
+                    amber,
+                    risks.CrlfFiles.Select(f => new ScopeReviewItem(f.Path, "CRLF", null, amber)).ToArray(),
+                    T("建议统一转换为 LF 或通过 .gitattributes 配置换行规则。",
+                      "Consider converting to LF or configuring .gitattributes.")));
+            }
+            if (risks.IncompatiblePaths.Length > 0)
+            {
+                sections.Add(new ScopeReviewSection(
+                    T("跨平台不兼容文件名", "Cross-Platform Incompatible Paths"),
+                    red,
+                    risks.IncompatiblePaths.Select(r => new ScopeReviewItem(
+                        r.Path, null, "\uE7BA", red,
+                        string.Join(" · ", r.Reasons.Select(reason => reason.Format(chinese))))).ToArray(),
+                    T("建议重命名，避免在 Windows/macOS 上检出失败或大小写冲突。",
+                      "Consider renaming to avoid checkout failures or case collisions across OSes.")));
+            }
+        }
+
+        string title = (hasHidden, hasRisks) switch
+        {
+            (true, true) => T("确认提交范围与风险", "Review Commit Scope & Risks"),
+            (false, true) => T("提交前风险检查", "Pre-Commit Risk Check"),
+            _ => T("确认提交范围", "Review Commit Scope")
+        };
+
+        string subtitle = (hasHidden, hasRisks) switch
+        {
+            (true, true) => T(
+                $"本次将提交 {total} 个文件（{count} 个被筛选隐藏），并检测到 {risks!.TotalRiskCount} 项风险。",
+                $"Files to commit: {total} ({count} hidden by filter) · {risks!.TotalRiskCount} risk(s) detected."),
+            (false, true) => T(
+                $"本次将提交 {total} 个文件，检测到以下 {risks!.TotalRiskCount} 项潜在风险，请核对后再提交。",
+                $"Files to commit: {total}. Detected {risks!.TotalRiskCount} potential risk(s) below."),
+            _ => T(
+                $"本次将提交 {total} 个文件，其中以下 {count} 个被筛选隐藏。",
+                $"Files to commit: {total}. Hidden by the current filter: {count}.")
+        };
+
+        bool createBranchRequested = false;
+        string? detachedBanner = risks?.IsDetachedHead == true
+            ? T("当前处于分离 HEAD 状态，提交后如果不创建分支可能会难以找回。",
+                "You are in detached HEAD state. Create a branch to avoid losing this commit.")
+            : null;
+
         dialog.Content = BuildFileScopeReviewBody(
-            T("确认提交范围", "Review Commit Scope"),
-            T($"本次将提交 {total} 个文件，其中以下 {count} 个被筛选隐藏。",
-                $"Files to commit: {total}. Hidden by the current filter: {count}."),
+            title,
+            subtitle,
             "\uE7BA",
             amber,
-            [section]);
+            [.. sections],
+            detachedBanner,
+            warningActionText: risks?.IsDetachedHead == true ? T("先新建分支…", "New Branch First…") : null,
+            onWarningAction: risks?.IsDetachedHead == true
+                ? () => { createBranchRequested = true; dialog.Hide(); }
+                : null);
 
         var result = await dialog.ShowAsync();
+        if (createBranchRequested) return FilteredCommitDecision.CreateBranchFirst;
         return result switch
         {
             ContentDialogResult.Primary => FilteredCommitDecision.Commit,
@@ -979,6 +1107,10 @@ public sealed partial class MainWindow
         if (files.Length == 0) throw new InvalidOperationException(T("该分组没有可提交文件", "No committable files in this list"));
         var listFilteredReview = FilteredCommit.Evaluate(
             shown, Filter.Text, files, c => ListName(project.GroupOf(c)), "changelists", amend: false, push: false);
+        var listRisks = State.ConfirmPreCommitRisks
+            ? await current.InspectPreCommitRisksAsync(files, "changelists", shown, token: lifetime.Token)
+            : PreCommitRiskReport.Empty;
+        bool chinese = State.Language != "en";
 
         var message = new TextBox
         {
@@ -987,6 +1119,27 @@ public sealed partial class MainWindow
         };
         var pushAfter = PushAfterCommitOption();
         var controls = new List<UIElement> { message };
+        if (listRisks.IsDetachedHead)
+        {
+            var warning = SheetWarningBanner(out var warningText);
+            SetSheetWarning(warning, warningText, T(
+                "当前处于分离 HEAD 状态，提交后如果不创建分支可能会难以找回。",
+                "You are in detached HEAD state. Create a branch to avoid losing this commit."));
+            controls.Add(warning);
+        }
+        if (listRisks.HasFileRisks)
+        {
+            var lines = new List<string>();
+            if (listRisks.LargeFiles.Length > 0)
+                lines.Add(T("超大文件：", "Large files: ") + string.Join(", ", listRisks.LargeFiles.Select(f => $"{f.Path} ({PreCommitRiskAnalyzer.FormatByteSize(f.ByteSize)})")));
+            if (listRisks.CrlfFiles.Length > 0)
+                lines.Add(T("CRLF 换行：", "CRLF line endings: ") + string.Join(", ", listRisks.CrlfFiles.Select(f => f.Path)));
+            if (listRisks.IncompatiblePaths.Length > 0)
+                lines.Add(T("跨平台不兼容文件名：", "Incompatible paths: ") + string.Join(", ", listRisks.IncompatiblePaths.Select(r => $"{r.Path} ({string.Join(" / ", r.Reasons.Select(reason => reason.Format(chinese)))})")));
+            var riskBanner = SheetWarningBanner(out var riskText);
+            SetSheetWarning(riskBanner, riskText, string.Join("\n", lines));
+            controls.Add(riskBanner);
+        }
         if (listFilteredReview != null)
         {
             var warning = SheetWarningBanner(out var warningText);

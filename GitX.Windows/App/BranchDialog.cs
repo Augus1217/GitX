@@ -28,6 +28,7 @@ public sealed partial class MainWindow
         string? resolved = null;
         bool working = false, closed = false, refresh = false;
         string? openTree = null;
+        Func<Task>? deferredLeave = null;
         CancellationTokenSource? validation = null;
 
         var dialog = new ContentDialog
@@ -132,11 +133,39 @@ public sealed partial class MainWindow
                 else
                 {
                     var activate = new Button { Content = tree == null ? T("切换", "Switch") : T("前往工作树", "Open worktree") };
-                    activate.Click += async (_, _) => await Perform(async () =>
+                    activate.Click += async (_, _) =>
                     {
-                        if (tree == null) await current.Action("switch", local.Name);
-                        else openTree = tree.Path;
-                    });
+                        if (working || closed) return;
+                        if (tree != null)
+                        {
+                            await Perform(() => { openTree = tree.Path; return Task.CompletedTask; });
+                            return;
+                        }
+                        var targetName = local.Name;
+                        working = true;
+                        dialog.IsPrimaryButtonEnabled = scroller.IsEnabled = false;
+                        progress.Visibility = Visibility.Visible;
+                        DetachedHeadLeaveEvaluation eval;
+                        try
+                        {
+                            eval = await current.EvaluateDetachedHeadLeaveAsync(targetName, local.FullRef, token);
+                        }
+                        finally
+                        {
+                            working = false;
+                            scroller.IsEnabled = true;
+                            progress.Visibility = Visibility.Collapsed;
+                        }
+                        if (closed) return;
+                        if (eval.NeedsConfirmation)
+                        {
+                            deferredLeave = () => RunWithDetachedHeadGuardAsync(targetName, local.FullRef,
+                                () => RunGit(() => current.Action("switch", targetName)));
+                            dialog.Hide();
+                            return;
+                        }
+                        await Perform(() => current.Action("switch", targetName));
+                    };
                     actions.Children.Add(activate);
                 }
                 existing.Children.Add(actions);
@@ -248,22 +277,61 @@ public sealed partial class MainWindow
             var pinned = mode == "commit" ? resolved : null;
             if ((mode == "remote" && source == null) || (mode == "commit" && pinned == null)) return;
             var branchName = LocalName();
+            bool doCheckout = checkout.IsChecked == true;
+            bool doTrack = track.IsChecked == true;
+            bool doFetch = fetch.IsChecked == true;
+            if (doCheckout && mode != "current")
+            {
+                if (working || closed) return;
+                working = true;
+                dialog.IsPrimaryButtonEnabled = scroller.IsEnabled = false;
+                progress.Visibility = Visibility.Visible;
+                var targetRev = source != null ? source.FullRef : pinned;
+                DetachedHeadLeaveEvaluation eval;
+                try
+                {
+                    eval = await current.EvaluateDetachedHeadLeaveAsync(branchName, targetRev, token);
+                }
+                finally
+                {
+                    working = false;
+                    scroller.IsEnabled = true;
+                    progress.Visibility = Visibility.Collapsed;
+                }
+                if (closed) return;
+                if (eval.NeedsConfirmation)
+                {
+                    deferredLeave = () => RunWithDetachedHeadGuardAsync(branchName, targetRev, () => RunGit(async () =>
+                    {
+                        if (source != null && doFetch)
+                        {
+                            await RefreshRemote(source);
+                            if (selected?.FullRef != source.FullRef)
+                                throw new InvalidOperationException(T("分支已失效，请重新选择。", "Branch unavailable. Select again."));
+                        }
+                        await current.CreateBranch(branchName, true, source, doTrack, pinned);
+                    }));
+                    dialog.Hide();
+                    return;
+                }
+            }
             await Perform(async () =>
             {
-                if (source != null && fetch.IsChecked == true)
+                if (source != null && doFetch)
                 {
                     await RefreshRemote(source);
                     if (selected?.FullRef != source.FullRef)
                         throw new InvalidOperationException(T("分支已失效，请重新选择。", "Branch unavailable. Select again."));
                 }
-                await current.CreateBranch(branchName, checkout.IsChecked == true, source, track.IsChecked == true, pinned);
+                await current.CreateBranch(branchName, doCheckout, source, doTrack, pinned);
             });
         };
         Filter();
         ShowMode(mode);
         try { await dialog.ShowAsync(); }
         finally { closed = true; validation?.Cancel(); }
-        if (openTree != null) await Switch(openTree);
+        if (deferredLeave != null) await deferredLeave();
+        else if (openTree != null) await Switch(openTree);
         else if (refresh) await Load(current);
     }
 }

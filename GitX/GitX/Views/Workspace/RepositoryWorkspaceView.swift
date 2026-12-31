@@ -167,6 +167,14 @@ struct RepositoryWorkspaceView: View {
         .sheet(isPresented: $model.showReflogSheet) {
             ReflogSheet(model: model)
         }
+        .sheet(item: $model.activeContainingRefsRequest) { request in
+            CommitContainingRefsSheet(model: model, request: request)
+        }
+        .sheet(item: $model.pendingDetachedHeadLeave) { pending in
+            DetachedHeadLeaveSheet(model: model, pending: pending) {
+                model.pendingDetachedHeadLeave = nil
+            }
+        }
         .sheet(item: $model.activeInteractiveRebaseRequest) { request in
             InteractiveRebaseSheet(model: model, request: request)
         }

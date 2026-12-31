@@ -151,6 +151,7 @@ struct AppSettings: Codable, Equatable, Sendable {
     var autoRefreshEnabled: Bool = true
     var mergeDisplay = MergeDisplayOptions()
     var confirmFilteredCommit: Bool = true
+    var confirmPreCommitRisks: Bool = true
     var autoCheckUpdates: Bool = true
     var skippedUpdateVersion: String? = nil
     // Keep the resolved language for existing consumers and older versions of GitX.
@@ -236,6 +237,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         case autoRefreshEnabled
         case mergeDisplay
         case confirmFilteredCommit
+        case confirmPreCommitRisks
         case autoCheckUpdates
         case skippedUpdateVersion
         case language
@@ -265,6 +267,7 @@ struct AppSettings: Codable, Equatable, Sendable {
         self.autoRefreshEnabled = try container.decodeIfPresent(Bool.self, forKey: .autoRefreshEnabled) ?? true
         mergeDisplay = try container.decodeIfPresent(MergeDisplayOptions.self, forKey: .mergeDisplay) ?? MergeDisplayOptions()
         self.confirmFilteredCommit = try container.decodeIfPresent(Bool.self, forKey: .confirmFilteredCommit) ?? true
+        self.confirmPreCommitRisks = try container.decodeIfPresent(Bool.self, forKey: .confirmPreCommitRisks) ?? true
         self.autoCheckUpdates = try container.decodeIfPresent(Bool.self, forKey: .autoCheckUpdates) ?? true
         self.skippedUpdateVersion = try container.decodeIfPresent(String.self, forKey: .skippedUpdateVersion)
         self.language = decodedLanguage

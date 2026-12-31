@@ -273,6 +273,17 @@ public sealed partial class MainWindow
                     Save();
                 };
 
+                var confirmRisksToggle = new ToggleSwitch
+                {
+                    IsOn = State.ConfirmPreCommitRisks,
+                    OnContent = "", OffContent = "", MinWidth = 0
+                };
+                confirmRisksToggle.Toggled += (_, _) =>
+                {
+                    State.ConfirmPreCommitRisks = confirmRisksToggle.IsOn;
+                    Save();
+                };
+
                 var repoAccentSection = new StackPanel { Spacing = 8 };
                 var repoAccentModeSeg = SegmentedControl(
                     [
@@ -417,7 +428,11 @@ public sealed partial class MainWindow
                         SettingRow(
                             T("筛选后提交前二次确认", "Confirm commits with filtered files"),
                             T("文件筛选隐藏了部分待提交文件时弹出确认；关闭后仍保留提示条", "Ask before committing when a filter hides files in the commit; the warning banner remains visible"),
-                            confirmFilteredToggle)
+                            confirmFilteredToggle),
+                        SettingRow(
+                            T("提交前检查潜在风险", "Check risks before committing"),
+                            T("检查超大文件（≥10 MB）、CRLF 换行、跨平台不兼容文件名与分离 HEAD 状态", "Warns about large files (≥10 MB), CRLF line endings, incompatible filenames, and detached HEAD"),
+                            confirmRisksToggle)
                     ]));
 
                 // Card 1b: Commit Graph & Branches (Merged Branch Detection)

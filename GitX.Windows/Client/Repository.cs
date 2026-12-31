@@ -15,6 +15,7 @@ public record Change(string Path, string? Original, char Code, bool Staged, stri
 public record Snapshot(string Branch, string Head, List<Change> Changes)
 {
     public bool Unborn => Head == "(initial)";
+    public bool IsDetachedHead => string.Equals(Branch, "(detached)", StringComparison.Ordinal);
 
     public static Snapshot Parse(string data)
     {

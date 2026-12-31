@@ -142,7 +142,7 @@ public sealed partial class MainWindow
         var trees = await current.Worktrees(lifetime.Token);
         var occupied = trees.FirstOrDefault(t => t.Occupies(name));
         if (occupied != null) await Switch(occupied.Path);
-        else await RunGit(() => current.Action("switch", name));
+        else await RunWithDetachedHeadGuardAsync(name, "refs/heads/" + name, () => RunGit(() => current.Action("switch", name)));
     }
 
     private void PopulateRemoteMenu(MenuFlyout menu, string label)
@@ -150,7 +150,7 @@ public sealed partial class MainWindow
         Entry(menu, T("切换或跟踪", "Switch or track"), () => ActivateRemote(label));
         Entry(menu, T("基于远程分支新建并跟踪…", "New tracking branch…"), () => NewBranchDialog(remoteLabel: label));
         Entry(menu, T("检出远程分支（分离 HEAD）", "Checkout remote (detached HEAD)"),
-            () => RunGit(() => repo!.Action("detach", label)));
+            () => RunWithDetachedHeadGuardAsync(label, "refs/remotes/" + label, () => RunGit(() => repo!.Action("detach", label))));
         Entry(menu, T("与当前分支对比", "Compare with current"), () =>
             ShowCompareResult(new CompareEndpoint("branch", snapshot?.Branch ?? "HEAD", snapshot?.Branch ?? "HEAD"),
                 new CompareEndpoint("remote", label, label), true));

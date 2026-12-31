@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **Detached HEAD leave guard (macOS & Windows, P0-A-02 / S03)** — Before switching branches, checking out commits, or resetting while on a detached HEAD whose commit is not contained by any local branch, remote branch, or tag (or when reference lookup fails), warn the user with recovery instructions and allow creating a preservation branch inline, leaving without saving, or cancelling to stay on the current commit.
+- **Branches & tags containing commit (macOS & Windows, P0-B-01 / S01)** — Show containing local branches, remote-tracking branches (excluding symbolic refs like `origin/HEAD`), and tags in Commit Details and in a dedicated searchable dialog with last fetch time, refresh/fetch actions, reachability notes, and explicit failure reporting.
+- **Pre-commit risk checks (macOS & Windows, P1-A-03 / 15)** — Extend the commit review sheet with checks for large files (≥10 MB), CRLF line endings, cross-platform incompatible filenames (invalid Windows chars, reserved device names, trailing space/dot, case collisions), and detached HEAD state, with a toggle in General settings and a quick "New Branch First…" shortcut.
+
 ## [0.2.3] - 2026-12-29
 
 ### Added

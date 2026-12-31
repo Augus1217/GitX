@@ -2429,4 +2429,370 @@ enum GitService {
             commitsBehindCount: commitsInfo.behindCount
         )
     }
+
+    // MARK: - Containing Refs (P0-B-01 / S01)
+
+    static func containingRefs(
+        at path: String,
+        commitHash: String,
+        currentBranch: String? = nil
+    ) async -> CommitContainingRefsResult {
+        let hash = commitHash.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard (4...64).contains(hash.count), hash.allSatisfy(\.isHexDigit) else {
+            return .failed(
+                commitHash: hash,
+                reason: L10n.t("无效的提交哈希。", "Invalid commit hash.")
+            )
+        }
+        do {
+            let result = try await GitRunner.shared.run(
+                args: [
+                    "for-each-ref",
+                    "--sort=-creatordate",
+                    "--contains=\(hash)",
+                    "--format=%(refname)%00%(symref)",
+                    "refs/heads",
+                    "refs/remotes",
+                    "refs/tags"
+                ],
+                in: path,
+                allowFailure: true,
+                extraEnvironment: ["GIT_NO_LAZY_FETCH": "1"]
+            )
+            guard result.succeeded else {
+                let stderr = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+                let reason = stderr.isEmpty
+                    ? L10n.t("git for-each-ref 执行失败（退出码 \(result.exitCode)）",
+                             "git for-each-ref failed (exit code \(result.exitCode))")
+                    : stderr
+                return .failed(commitHash: hash, reason: reason)
+            }
+            let lastFetch = lastFetchDate(at: path)
+            let parsed = CommitContainingRefs.parse(
+                commitHash: hash,
+                raw: result.stdout,
+                currentBranch: currentBranch,
+                lastFetchDate: lastFetch
+            )
+            return .loaded(parsed)
+        } catch {
+            return .failed(commitHash: hash, reason: error.localizedDescription)
+        }
+    }
+
+    // MARK: - Detached HEAD Leave Guard (P0-A-02 / S03)
+
+    static func evaluateDetachedHeadLeave(
+        at path: String,
+        targetDescription: String,
+        targetRevision: String? = nil
+    ) async -> DetachedHeadLeaveEvaluation {
+        let runner = GitRunner.shared
+        guard let symResult = try? await runner.run(
+            args: ["rev-parse", "--symbolic-full-name", "HEAD"],
+            in: path,
+            allowFailure: true
+        ) else {
+            return .safeToProceed
+        }
+        let symbolicHead = symResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        if symResult.succeeded && symbolicHead.hasPrefix("refs/heads/") {
+            return .safeToProceed
+        }
+
+        guard let headResult = try? await runner.run(
+            args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+            in: path,
+            allowFailure: true
+        ), headResult.succeeded else {
+            // Unborn repository or unreadable HEAD.
+            return .safeToProceed
+        }
+        let headOID = headResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !headOID.isEmpty else { return .safeToProceed }
+
+        if let targetRevision {
+            let trimmedTarget = targetRevision.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmedTarget.isEmpty && !trimmedTarget.hasPrefix("-") {
+                if let targetResult = try? await runner.run(
+                    args: ["rev-parse", "--verify", "--quiet", "--end-of-options", "\(trimmedTarget)^{commit}"],
+                    in: path,
+                    allowFailure: true
+                ), targetResult.succeeded {
+                    let targetOID = targetResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if targetOID == headOID {
+                        return .safeToProceed
+                    }
+                }
+            }
+        }
+
+        let subjectResult = try? await runner.run(
+            args: ["show", "-s", "--format=%s", headOID, "--"],
+            in: path,
+            allowFailure: true
+        )
+        let subject = subjectResult?.succeeded == true
+            ? subjectResult!.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+            : ""
+        let shortHash = String(headOID.prefix(7))
+
+        switch await containingRefs(at: path, commitHash: headOID) {
+        case .loaded(let refs):
+            if !refs.isEmpty {
+                return .safeToProceed
+            }
+            return .orphanedCommit(DetachedHeadLeavePrompt(
+                headOID: headOID,
+                shortHash: shortHash,
+                subject: subject,
+                targetDescription: targetDescription
+            ))
+        case .failed(_, let reason):
+            return .queryFailed(DetachedHeadLeavePrompt(
+                headOID: headOID,
+                shortHash: shortHash,
+                subject: subject,
+                targetDescription: targetDescription,
+                queryFailureReason: reason
+            ))
+        }
+    }
+
+    static func saveDetachedCommitAsBranch(
+        at path: String,
+        branchName: String,
+        expectedHeadOID: String,
+        checkout: Bool
+    ) async throws {
+        let trimmed = branchName.trimmingCharacters(in: .whitespacesAndNewlines)
+        try await validateBranchName(at: path, name: trimmed, branches: branches(at: path))
+
+        let runner = GitRunner.shared
+        let symResult = try await runner.run(
+            args: ["rev-parse", "--symbolic-full-name", "HEAD"],
+            in: path,
+            allowFailure: true
+        )
+        let symbolicHead = symResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        let headResult = try await runner.run(
+            args: ["rev-parse", "--verify", "--quiet", "HEAD^{commit}"],
+            in: path,
+            allowFailure: true
+        )
+        let liveHeadOID = headResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !symbolicHead.hasPrefix("refs/heads/"),
+              headResult.succeeded,
+              liveHeadOID == expectedHeadOID else {
+            throw BranchActionError(
+                "当前 HEAD 已变化，请取消后重新检查。",
+                "HEAD changed while waiting. Cancel and review again."
+            )
+        }
+
+        if checkout {
+            try await runner.run(args: ["checkout", "-b", trimmed], in: path)
+        } else {
+            try await runner.run(args: ["branch", "--", trimmed, expectedHeadOID], in: path)
+        }
+
+        let verifyResult = try await runner.run(
+            args: ["rev-parse", "--verify", "--quiet", "refs/heads/\(trimmed)^{commit}"],
+            in: path,
+            allowFailure: true
+        )
+        let createdOID = verifyResult.stdout.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard verifyResult.succeeded, createdOID == expectedHeadOID else {
+            throw BranchActionError(
+                "创建的分支未能指向原分离提交，请刷新后核对。",
+                "Created branch does not point to the expected detached commit. Refresh and verify."
+            )
+        }
+    }
+
+    // MARK: - Pre-Commit Risk Check (P1-A-03 / 15)
+
+    static func inspectPreCommitRisks(
+        at path: String,
+        files: [GitFileChange],
+        mode: ChangesViewMode,
+        isDetachedHead: Bool,
+        headOID: String?,
+        largeFileThresholdBytes: Int64 = PreCommitRiskReport.defaultLargeFileThresholdBytes
+    ) async -> PreCommitRiskReport {
+        var candidatePaths: [String] = []
+        var seenPaths = Set<String>()
+        var untrackedSet = Set<String>()
+
+        for file in files {
+            switch mode {
+            case .staging:
+                if file.indexKind == .deleted { continue }
+            case .changelists:
+                if file.workTreeKind == .deleted { continue }
+                if file.workTreeKind == nil && file.indexKind == .deleted { continue }
+            }
+            if seenPaths.insert(file.path).inserted {
+                candidatePaths.append(file.path)
+            }
+            if file.isUntracked {
+                untrackedSet.insert(file.path)
+            }
+        }
+
+        guard !candidatePaths.isEmpty else {
+            return PreCommitRiskReport(
+                isDetachedHead: isDetachedHead,
+                detachedHeadOID: isDetachedHead ? headOID : nil,
+                largeFiles: [],
+                crlfFiles: [],
+                incompatiblePaths: [],
+                largeFileThresholdBytes: largeFileThresholdBytes
+            )
+        }
+
+        let runner = GitRunner.shared
+        let trackedAllResult = try? await runner.run(
+            args: ["ls-files", "-z"],
+            in: path,
+            allowFailure: true
+        )
+        let existingTrackedPaths: [String] = trackedAllResult?.succeeded == true
+            ? trackedAllResult!.stdout.split(separator: "\0", omittingEmptySubsequences: true).map(String.init)
+            : []
+
+        let incompatiblePaths = PreCommitRiskAnalyzer.checkIncompatiblePaths(
+            candidatePaths,
+            existingTrackedPaths: existingTrackedPaths
+        )
+
+        var largeFiles: [LargeFileRisk] = []
+        var crlfFiles: [CRLFFileRisk] = []
+        let chunkSize = 100
+
+        switch mode {
+        case .staging:
+            var stageEntries: [(mode: String, oid: String, path: String)] = []
+            var eolMap: [String: (indexEol: String, worktreeEol: String, attr: String)] = [:]
+
+            for start in stride(from: 0, to: candidatePaths.count, by: chunkSize) {
+                let end = min(start + chunkSize, candidatePaths.count)
+                let chunk = Array(candidatePaths[start..<end])
+
+                if let stageRes = try? await runner.run(
+                    args: ["--literal-pathspecs", "ls-files", "--stage", "-z", "--"] + chunk,
+                    in: path,
+                    allowFailure: true
+                ), stageRes.succeeded {
+                    stageEntries.append(contentsOf: PreCommitRiskAnalyzer.parseLsFilesStageOutput(stageRes.stdout))
+                }
+
+                if let eolRes = try? await runner.run(
+                    args: ["--literal-pathspecs", "ls-files", "--eol", "-z", "--"] + chunk,
+                    in: path,
+                    allowFailure: true
+                ), eolRes.succeeded {
+                    let parsed = PreCommitRiskAnalyzer.parseLsFilesEolOutput(eolRes.stdout)
+                    for (key, value) in parsed {
+                        eolMap[key] = value
+                    }
+                }
+            }
+
+            let uniqueOIDs = Array(Set(stageEntries.map(\.oid)))
+            if !uniqueOIDs.isEmpty {
+                let stdinPayload = uniqueOIDs.joined(separator: "\n") + "\n"
+                if let sizeRes = try? await runner.run(
+                    args: ["cat-file", "--batch-check=%(objectname) %(objectsize)"],
+                    in: path,
+                    stdinData: Data(stdinPayload.utf8),
+                    allowFailure: true
+                ), sizeRes.succeeded {
+                    let sizeByOID = PreCommitRiskAnalyzer.parseBatchCheckSizes(sizeRes.stdout)
+                    for entry in stageEntries {
+                        if let size = sizeByOID[entry.oid], size >= largeFileThresholdBytes {
+                            largeFiles.append(LargeFileRisk(path: entry.path, byteSize: size))
+                        }
+                    }
+                }
+            }
+
+            for filePath in candidatePaths {
+                if let eol = eolMap[filePath], eol.indexEol == "crlf" || eol.indexEol == "mixed" {
+                    crlfFiles.append(CRLFFileRisk(path: filePath))
+                }
+            }
+
+        case .changelists:
+            let autocrlfRes = try? await runner.run(
+                args: ["config", "--get", "core.autocrlf"],
+                in: path,
+                allowFailure: true
+            )
+            let autocrlf = autocrlfRes?.succeeded == true
+                ? autocrlfRes!.stdout.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+                : ""
+            let gitAutoNormalizesCRLF = autocrlf == "true" || autocrlf == "input"
+
+            let trackedCandidates = candidatePaths.filter { !untrackedSet.contains($0) }
+            var eolMap: [String: (indexEol: String, worktreeEol: String, attr: String)] = [:]
+            if !gitAutoNormalizesCRLF && !trackedCandidates.isEmpty {
+                for start in stride(from: 0, to: trackedCandidates.count, by: chunkSize) {
+                    let end = min(start + chunkSize, trackedCandidates.count)
+                    let chunk = Array(trackedCandidates[start..<end])
+                    if let eolRes = try? await runner.run(
+                        args: ["--literal-pathspecs", "ls-files", "--eol", "-z", "--"] + chunk,
+                        in: path,
+                        allowFailure: true
+                    ), eolRes.succeeded {
+                        let parsed = PreCommitRiskAnalyzer.parseLsFilesEolOutput(eolRes.stdout)
+                        for (key, value) in parsed {
+                            eolMap[key] = value
+                        }
+                    }
+                }
+            }
+
+            let fm = FileManager.default
+            let maxProbeBytes = 256 * 1024
+            for filePath in candidatePaths {
+                let fullURL = URL(fileURLWithPath: path).appendingPathComponent(filePath)
+                guard let attrs = try? fm.attributesOfItem(atPath: fullURL.path),
+                      let fileType = attrs[.type] as? FileAttributeType,
+                      fileType == .typeRegular else {
+                    continue
+                }
+                if let sizeNumber = attrs[.size] as? NSNumber {
+                    let size = sizeNumber.int64Value
+                    if size >= largeFileThresholdBytes {
+                        largeFiles.append(LargeFileRisk(path: filePath, byteSize: size))
+                    }
+                }
+
+                if !gitAutoNormalizesCRLF {
+                    if let eol = eolMap[filePath] {
+                        if eol.worktreeEol == "crlf" || eol.worktreeEol == "mixed" {
+                            crlfFiles.append(CRLFFileRisk(path: filePath))
+                        }
+                    } else if untrackedSet.contains(filePath),
+                              let handle = try? FileHandle(forReadingFrom: fullURL) {
+                        defer { try? handle.close() }
+                        if let chunk = try? handle.read(upToCount: maxProbeBytes),
+                           PreCommitRiskAnalyzer.containsCRLFText(chunk) {
+                            crlfFiles.append(CRLFFileRisk(path: filePath))
+                        }
+                    }
+                }
+            }
+        }
+
+        return PreCommitRiskReport(
+            isDetachedHead: isDetachedHead,
+            detachedHeadOID: isDetachedHead ? headOID : nil,
+            largeFiles: largeFiles,
+            crlfFiles: crlfFiles,
+            incompatiblePaths: incompatiblePaths,
+            largeFileThresholdBytes: largeFileThresholdBytes
+        )
+    }
 }

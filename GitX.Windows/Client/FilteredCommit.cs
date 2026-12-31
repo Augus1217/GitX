@@ -10,9 +10,14 @@ public sealed record FilteredCommitReview(
     string Branch,
     string Head,
     bool Amend,
-    bool Push)
+    bool Push,
+    bool IsDetachedHead = false,
+    PreCommitRiskReport? Risks = null)
 {
     public int TotalFileCount => Files.Select(c => c.Path).Distinct(StringComparer.Ordinal).Count();
+    public bool HasHiddenFiles => HiddenPaths.Length > 0;
+    public bool HasRisks => Risks is { IsEmpty: false };
+    public bool HasAnythingToConfirm => HasHiddenFiles || HasRisks;
 
     public bool ScopeMatches(FilteredCommitReview other) =>
         Files.SequenceEqual(other.Files)
@@ -20,6 +25,7 @@ public sealed record FilteredCommitReview(
         && string.Equals(Mode, other.Mode, StringComparison.Ordinal)
         && string.Equals(Branch, other.Branch, StringComparison.Ordinal)
         && string.Equals(Head, other.Head, StringComparison.Ordinal)
+        && IsDetachedHead == other.IsDetachedHead
         && Amend == other.Amend
         && Push == other.Push;
 }
@@ -50,6 +56,6 @@ public static class FilteredCommit
             .Distinct(StringComparer.Ordinal)
             .ToArray();
         if (hidden.Length == 0) return null;
-        return new FilteredCommitReview(files, hidden, mode, snapshot.Branch, snapshot.Head, amend, push);
+        return new FilteredCommitReview(files, hidden, mode, snapshot.Branch, snapshot.Head, amend, push, snapshot.IsDetachedHead);
     }
 }

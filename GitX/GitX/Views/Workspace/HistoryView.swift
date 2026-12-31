@@ -562,6 +562,9 @@ struct HistoryView: View {
                 model.tagTargetHash = row.commit.hash
                 model.showCreateTagSheet = true
             }
+            Button(lang.t("查看包含此提交的分支和标签...", "Branches & Tags Containing Commit..."), systemImage: "point.3.connected.trianglepath.dotted") {
+                model.openContainingRefs(for: row.commit)
+            }
             Button(lang.t("基于此提交新建工作树...", "New Worktree from Commit..."), systemImage: "plus.rectangle.on.rectangle") {
                 model.worktreePresetBranch = nil
                 model.worktreeStartPoint = row.commit.hash
@@ -609,6 +612,97 @@ struct HistoryView: View {
             confirmTitle: lang.t("确认重置", "Confirm Reset"), isDestructive: hard
         ) {
             Task { await model.resetToCommit(hash, mode: mode) }
+        }
+    }
+
+    private func containingRefsBar(for commit: GitCommit) -> some View {
+        let state = model.selectedCommitContainingRefs
+        let loading = model.isLoadingSelectedCommitContainingRefs
+
+        return HStack(spacing: 6) {
+            if loading && state == nil {
+                ProgressView()
+                    .controlSize(.mini)
+                Text(lang.t("正在查询包含引用…", "Checking branches & tags…"))
+                    .font(.system(size: metrics.detail(10.5)))
+                    .foregroundStyle(.secondary)
+            } else if case .failed(_, let reason) = state {
+                Button {
+                    model.openContainingRefs(for: commit)
+                } label: {
+                    HStack(spacing: 4) {
+                        Image(systemName: "exclamationmark.triangle.fill")
+                            .font(.system(size: 9.5, weight: .semibold))
+                        Text(lang.t("引用查询失败 · 查看详情", "Ref lookup failed · Details"))
+                            .font(.system(size: metrics.detail(10.5), weight: .medium))
+                    }
+                    .foregroundStyle(.orange)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2.5)
+                    .background(Color.orange.opacity(0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .help(reason)
+            } else if case .loaded(let refs) = state, refs.commitHash == commit.hash {
+                if refs.isEmpty {
+                    Button {
+                        model.openContainingRefs(for: commit)
+                    } label: {
+                        HStack(spacing: 4) {
+                            Image(systemName: "point.3.connected.trianglepath.dotted")
+                                .font(.system(size: 9.5))
+                            Text(lang.t("无分支或标签包含此提交", "Not in any branch or tag"))
+                                .font(.system(size: metrics.detail(10.5)))
+                        }
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2.5)
+                        .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+                } else {
+                    let previewItems: [(name: String, icon: String, color: Color)] =
+                        refs.localBranches.map { ($0, "arrow.triangle.branch", Color(hex: 0x10B981)) }
+                        + refs.tags.map { ($0, "tag.fill", Color(hex: 0xF59E0B)) }
+                        + refs.remoteBranches.map { ($0, "cloud", Color(hex: 0x8B5CF6)) }
+                    let shown = Array(previewItems.prefix(3))
+                    let remaining = max(0, previewItems.count - shown.count)
+
+                    Button {
+                        model.openContainingRefs(for: commit)
+                    } label: {
+                        HStack(spacing: 4) {
+                            ForEach(Array(shown.enumerated()), id: \.offset) { _, item in
+                                HStack(spacing: 3) {
+                                    Image(systemName: item.icon)
+                                        .font(.system(size: 8.5, weight: .bold))
+                                    Text(item.name)
+                                        .font(.system(size: 10, weight: .semibold))
+                                        .lineLimit(1)
+                                }
+                                .foregroundStyle(item.color)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(item.color.opacity(0.13), in: Capsule())
+                            }
+                            if remaining > 0 {
+                                Text("+\(remaining)")
+                                    .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                    .foregroundStyle(.secondary)
+                                    .padding(.horizontal, 5)
+                                    .padding(.vertical, 2)
+                                    .background(GitXTheme.subtleFill(scheme: scheme), in: Capsule())
+                            }
+                            Text(lang.t("查看全部", "All"))
+                                .font(.system(size: metrics.detail(10.5), weight: .medium))
+                                .foregroundStyle(GitXTheme.accentColor(for: model.effectiveAccentIndex))
+                                .padding(.leading, 2)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                }
+            }
+            Spacer(minLength: 0)
         }
     }
 
@@ -804,6 +898,8 @@ struct HistoryView: View {
                                 .lineLimit(4)
                                 .padding(.top, metrics.detailGap(2))
                         }
+                        containingRefsBar(for: commit)
+                            .padding(.top, metrics.detailGap(3))
                     }
 
                     Divider()

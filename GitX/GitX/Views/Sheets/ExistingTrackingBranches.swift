@@ -9,6 +9,7 @@ struct ExistingTrackingBranches: View {
     @Binding var failure: String?
     @Environment(\.dismiss) private var dismiss
     @Environment(\.appLanguage) private var lang
+    @State private var detachedLeavePrompt: PendingDetachedHeadLeave? = nil
 
     private var candidates: [GitBranch] {
         let proposed = name.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -40,6 +41,11 @@ struct ExistingTrackingBranches: View {
                 .frame(height: CGFloat(min(locals.count, 3)) * 44)
             }
             .disabled(submitting || model.isBusy)
+            .sheet(item: $detachedLeavePrompt) { pending in
+                DetachedHeadLeaveSheet(model: model, pending: pending) {
+                    detachedLeavePrompt = nil
+                }
+            }
         }
     }
 
@@ -72,7 +78,27 @@ struct ExistingTrackingBranches: View {
                 Text(lang.t("当前", "Current")).font(.caption).foregroundStyle(.secondary)
             } else {
                 Button(occupied ? lang.t("前往工作树", "Open worktree") : lang.t("切换", "Switch")) {
-                    run { await model.activateLocal(local) }
+                    guard !submitting, !model.isBusy else { return }
+                    if occupied {
+                        run { await model.activateLocal(local, bypassDetachedGuard: true) }
+                        return
+                    }
+                    submitting = true
+                    Task {
+                        if let pending = await model.prepareDetachedHeadLeave(
+                            targetDescription: local.localName,
+                            targetRevision: local.fullRef,
+                            onCompleted: { dismiss() },
+                            proceed: { await model.activateLocal(local, bypassDetachedGuard: true) }
+                        ) {
+                            submitting = false
+                            detachedLeavePrompt = pending
+                            return
+                        }
+                        failure = await model.activateLocal(local, bypassDetachedGuard: true)
+                        submitting = false
+                        if failure == nil { dismiss() }
+                    }
                 }
             }
         }

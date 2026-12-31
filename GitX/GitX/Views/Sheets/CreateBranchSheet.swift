@@ -66,6 +66,7 @@ struct CreateBranchSheet: View {
     @State private var contentHeight: CGFloat = 260
     @State private var lastFetch: Date?
     @State private var recent: [GitCommit] = []
+    @State private var detachedLeavePrompt: PendingDetachedHeadLeave? = nil
 
     init(model: RepositoryWorkspaceModel) {
         self.model = model
@@ -139,6 +140,11 @@ struct CreateBranchSheet: View {
         .onChange(of: draft.checkout) { failure = nil }
         .onChange(of: draft.track) { failure = nil }
         .onChange(of: draft.fetchBeforeCreating) { failure = nil }
+        .sheet(item: $detachedLeavePrompt) { pending in
+            DetachedHeadLeaveSheet(model: model, pending: pending) {
+                detachedLeavePrompt = nil
+            }
+        }
     }
 
     private var fields: some View {
@@ -314,7 +320,46 @@ struct CreateBranchSheet: View {
                 }
                 start = .remote(refreshed)
             }
-            failure = await model.createBranch(name: name, source: start, checkout: draft.checkout, track: draft.track)
+            if draft.checkout {
+                let targetRevision: String?
+                switch start {
+                case .current:
+                    targetRevision = nil
+                case .remote(let branch):
+                    targetRevision = branch.fullRef
+                case .commit(let hash):
+                    targetRevision = hash
+                }
+                if let targetRevision {
+                    let targetName = name
+                    let checkout = draft.checkout
+                    let track = draft.track
+                    if let pending = await model.prepareDetachedHeadLeave(
+                        targetDescription: targetName,
+                        targetRevision: targetRevision,
+                        onCompleted: { dismiss() },
+                        proceed: {
+                            await model.createBranch(
+                                name: targetName,
+                                source: start,
+                                checkout: checkout,
+                                track: track,
+                                bypassDetachedGuard: true
+                            )
+                        }
+                    ) {
+                        detachedLeavePrompt = pending
+                        return
+                    }
+                }
+            }
+            failure = await model.createBranch(
+                name: name,
+                source: start,
+                checkout: draft.checkout,
+                track: draft.track,
+                bypassDetachedGuard: true
+            )
             if failure == nil { dismiss() }
         }
     }
