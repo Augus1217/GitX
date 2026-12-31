@@ -346,6 +346,14 @@ public sealed partial class MainWindow
 
     private void ApplyRepoTabBarVisibility()
     {
+        // The native drag area stays available even when the tab strip is hidden.
+        bool compact = !State.ShowRepoTabBar;
+        TabStripBackground.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
+        MainColumn.Padding = new Thickness(8, compact ? 0 : 10, 14, 8);
+        double headerInset = compact ? 5 : 10;
+        RepoHeaderCard.Padding = new Thickness(14, headerInset, 14, headerInset);
+        RepoHeaderRows.Spacing = compact ? 6 : 8;
+
         DrawTabs();
         UpdateTabsScrollMaxWidth();
     }
