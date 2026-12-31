@@ -322,32 +322,32 @@ internal static class MergeAndFilterTests
             "remote origin branch badge requires exact PR head match");
     }
 
+    private static async Task<string> RunGitOut(string dir, params string[] args)
+    {
+        var start = new System.Diagnostics.ProcessStartInfo("git")
+        {
+            WorkingDirectory = dir,
+            UseShellExecute = false,
+            RedirectStandardOutput = true,
+            RedirectStandardError = true
+        };
+        foreach (var a in args) start.ArgumentList.Add(a);
+        using var p = System.Diagnostics.Process.Start(start)!;
+        var stdoutTask = p.StandardOutput.ReadToEndAsync();
+        var stderrTask = p.StandardError.ReadToEndAsync();
+        await Task.WhenAll(stdoutTask, stderrTask, p.WaitForExitAsync());
+        if (p.ExitCode != 0)
+        {
+            var err = stderrTask.Result.Trim();
+            throw new IOException(string.IsNullOrEmpty(err)
+                ? $"git {string.Join(' ', args)} failed ({p.ExitCode})"
+                : $"git {string.Join(' ', args)} failed ({p.ExitCode}): {err}");
+        }
+        return stdoutTask.Result.TrimEnd('\r', '\n');
+    }
+
     private static async Task TestGitMergeAnalysisEndToEnd(string root, string bridge, Action<bool, string> check)
     {
-        async Task<string> RunGitOut(string dir, params string[] args)
-        {
-            var start = new System.Diagnostics.ProcessStartInfo("git")
-            {
-                WorkingDirectory = dir,
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true
-            };
-            foreach (var a in args) start.ArgumentList.Add(a);
-            using var p = System.Diagnostics.Process.Start(start)!;
-            var stdoutTask = p.StandardOutput.ReadToEndAsync();
-            var stderrTask = p.StandardError.ReadToEndAsync();
-            await Task.WhenAll(stdoutTask, stderrTask, p.WaitForExitAsync());
-            if (p.ExitCode != 0)
-            {
-                var err = stderrTask.Result.Trim();
-                throw new IOException(string.IsNullOrEmpty(err)
-                    ? $"git {string.Join(' ', args)} failed ({p.ExitCode})"
-                    : $"git {string.Join(' ', args)} failed ({p.ExitCode}): {err}");
-            }
-            return stdoutTask.Result.TrimEnd('\r', '\n');
-        }
-
         async Task<string> PrepareRepo(string name, int count = 3)
         {
             var dir = Directory.CreateDirectory(Path.Combine(root, ".git", name)).FullName;
