@@ -28,6 +28,10 @@ public sealed partial class Project
     public string HistoryFocus { get; set; } = "both";
     public double? HistoryGraphFraction { get; set; }
     public double? HistoryFileListWidth { get; set; }
+    public double? HistoryGraphColumnWidth { get; set; }
+    public double? HistoryCommitColumnWidth { get; set; }
+    public double? HistoryAuthorColumnWidth { get; set; }
+    public double? HistoryDateColumnWidth { get; set; }
     public double? BranchDrawerWidth { get; set; }
     public string Name => Alias.Length > 0 ? Alias : Path.GetFileName(Root);
 
@@ -65,6 +69,10 @@ public sealed partial class Project
         HistoryFileListWidth = HistoryFileListWidth is double w && double.IsFinite(w) && w > 0
             ? Math.Clamp(w, MinHistoryFileListWidth, MaxHistoryFileListWidth)
             : null;
+        HistoryGraphColumnWidth = HistoryTableColumnLayout.SanitizeSavedWidth(HistoryGraphColumnWidth, HistoryTableColumn.Graph);
+        HistoryCommitColumnWidth = HistoryTableColumnLayout.SanitizeSavedWidth(HistoryCommitColumnWidth, HistoryTableColumn.Commit);
+        HistoryAuthorColumnWidth = HistoryTableColumnLayout.SanitizeSavedWidth(HistoryAuthorColumnWidth, HistoryTableColumn.Author);
+        HistoryDateColumnWidth = HistoryTableColumnLayout.SanitizeSavedWidth(HistoryDateColumnWidth, HistoryTableColumn.Date);
     }
 }
 

@@ -1321,6 +1321,7 @@ try
     RepoAccentTests.Run(root, Check);
     GlobalNavVisibilityTests.Run(root, Check);
     WindowsParityTests.Run(root, Check);
+    HistoryColumnLayoutTests.Run(root, Check);
 
     using var cancelled = new CancellationTokenSource();
     cancelled.Cancel();

@@ -89,6 +89,7 @@ public sealed partial class MainWindow : Window
             GC.Collect(GC.MaxGeneration, GCCollectionMode.Optimized, blocking: false, compacting: true);
         };
         AttachContextMenus();
+        InitializeHistoryColumnHandles();
         ApplyTitleBarColors();
         UpdateAmbientCanvas();
         OpenWindows.Add(this);
@@ -364,6 +365,7 @@ public sealed partial class MainWindow : Window
         ColTime.Text = T("时间", "Time");
         CommitTabChangedBtn.Content = T("本次变更", "Changed");
         CommitTabTreeBtn.Content = T("完整文件树", "File tree");
+        UpdateHistoryColumnTooltips();
 
         if (snapshot == null)
         {
@@ -620,6 +622,7 @@ public sealed partial class MainWindow : Window
         if (tabs.Count > 0) DrawTabs();
         if (topMode != "workspace" || repo == null) return;
 
+        UpdateHistoryColumnLayout();
         // Appearance changes are independent of Git data and must not race a pending read.
         if (snapshot != null) RenderWorkspaceStatus(snapshot, CountChangedFiles(snapshot), appearanceOnly: true);
         if (branchDrawerVisible && branchSnapshot != null) DrawBranchDrawer(repo, branchSnapshot);
@@ -653,6 +656,7 @@ public sealed partial class MainWindow : Window
         if (tabs.Count > 0) DrawTabs();
         if (repo != null)
             RepoAvatar.Content = GitXPalette.CreateRepoAvatar(State.Remember(repo.Root).Name, 36);
+        UpdateHistoryColumnLayout();
         if (topMode == "dashboard") RenderDashboard();
         else if (topMode == "stats") _ = LoadStatsInto(StatsHost, true);
         else if (topMode == "empty") RenderEmptyView();
@@ -856,7 +860,13 @@ public sealed partial class MainWindow : Window
             Filter.Text = "";
             HistoryFilter.Text = "";
         }
-        if (switching) CancelBranchDrag();
+        if (switching)
+        {
+            CancelBranchDrag();
+            CancelHistoryColumnDrag();
+            graphScrollState.Reset();
+            historyColumnLayout.UpdateScrollOffset(0);
+        }
         repo = candidate;
         snapshot = status;
         commits = log;
@@ -1008,28 +1018,17 @@ public sealed partial class MainWindow : Window
                     showLines: State.MergeDisplay.Lines && histQuery.Length == 0)
                 : VirtualMergeLayout.Empty;
 
-            int maxLane = 0;
-            foreach (var c in commits)
-            {
-                if (c.Lane > maxLane) maxLane = c.Lane;
-                foreach (var e in c.Through) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
-                foreach (var e in c.Incoming) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
-                foreach (var e in c.Outgoing) { if (e.From > maxLane) maxLane = e.From; if (e.To > maxLane) maxLane = e.To; }
-            }
-            if (histQuery.Length == 0 && mergeLayout.LaneCount - 1 > maxLane)
-                maxLane = mergeLayout.LaneCount - 1;
-
-            double graphWidth = histQuery.Length == 0 ? Math.Clamp(24 + (maxLane + 1) * 14, 68, 220) : 32;
-            double spacing = histQuery.Length == 0
-                ? (maxLane <= 0 ? 14 : Math.Clamp((graphWidth - 24.0) / maxLane, 11.0, 15.0))
-                : 0;
-            ColGraphCol.Width = new GridLength(graphWidth);
+            historyLaneCount = histQuery.Length == 0
+                ? HistoryTableColumnLayout.LaneCount(commits, mergeLayout.LaneCount)
+                : 2;
+            double spacing = histQuery.Length == 0 ? HistoryTableColumnLayout.LaneSpacing : 0;
+            UpdateHistoryColumnLayout();
             var histRows = visibleCommits.Select(c =>
             {
                 bool isPinnedJump = jumpedCommit != null && c.Hash == jumpedCommit.Hash && !commits.Any(orig => orig.Hash == c.Hash);
                 var segs = histQuery.Length == 0 ? mergeLayout.Segments.GetValueOrDefault(c.Hash) : null;
                 var badge = mergeLayout.Badges.GetValueOrDefault(c.Hash);
-                return new LogItem(c, isPinnedJump ? 0 : spacing, graphWidth, dark, segs, badge,
+                return new LogItem(c, isPinnedJump ? 0 : spacing, historyColumnLayout, currentHistoryColumns.GraphContentWidth, dark, segs, badge,
                     RowHeight: UI.HistoryRowHeight,
                     SubjectFontSize: UI.SubjectSize,
                     AuthorFontSize: UI.Body(12),

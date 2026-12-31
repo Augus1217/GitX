@@ -136,6 +136,46 @@ public sealed partial class MainWindow
         else await ActivateLocal(local.Name);
     }
 
+    private async Task DeleteLocalBranchAsync(Repository currentRepo, string name)
+    {
+        try
+        {
+            await currentRepo.DeleteBranchAsync(name, force: false, lifetime.Token);
+            await Load(currentRepo);
+            return;
+        }
+        catch (UnmergedBranchDeleteException) { }
+
+        var dark = IsDark;
+        var dialog = new ContentDialog
+        {
+            PrimaryButtonText = T("强制删除", "Force Delete"),
+            CloseButtonText = T("取消", "Cancel"),
+            DefaultButton = ContentDialogButton.Close
+        };
+        ConfigureSheetDialog(dialog, 460);
+
+        var body = new StackPanel { Spacing = 12, MinWidth = 400 };
+        body.Children.Add(SheetHeader(
+            T("分支尚未完全合并", "Branch Not Fully Merged"),
+            name,
+            "\uE74D",
+            Color.FromArgb(255, 0xEF, 0x44, 0x44)));
+        body.Children.Add(new TextBlock
+        {
+            Text = T(
+                $"强制删除本地分支「{name}」可能导致未合并的提交丢失。远程分支不受影响。",
+                $"If you force delete the local branch “{name}”, you may lose unmerged commits. Remote branches are unaffected."),
+            FontSize = 12.5,
+            Foreground = GitXPalette.TextPrimary(dark),
+            TextWrapping = TextWrapping.Wrap
+        });
+        dialog.Content = body;
+
+        if (await dialog.ShowAsync() == ContentDialogResult.Primary)
+            await RunGit(() => currentRepo.DeleteBranchAsync(name, force: true, lifetime.Token));
+    }
+
     private async Task ActivateLocal(string name)
     {
         var current = repo!;
@@ -397,7 +437,7 @@ public sealed partial class MainWindow
                         if (!current)
                         {
                             m.Items.Add(new MenuFlyoutSeparator());
-                            Entry(m, T("删除已合并分支", "Delete merged branch"), () => RunGit(() => currentRepo.Action("delete", name)));
+                            Entry(m, T("删除分支", "Delete branch"), () => DeleteLocalBranchAsync(currentRepo, name));
                         }
                     }, trailing: mergeBadge, depth: treeRow.Depth, tooltip: name));
             }
@@ -739,7 +779,7 @@ public sealed partial class MainWindow
                             (T("合并到当前", "Merge"), () => RunGit(() => repo.Action("merge", b)), false),
                             (T("变基到此", "Rebase"), () => RebaseOntoBranchAsync(b), false),
                             (T("交互变基…", "Rebase -i…"), () => OpenInteractiveRebaseDialog(b, b), false),
-                            (T("删除", "Delete"), () => RunGit(() => repo.Action("delete", b)), true));
+                            (T("删除", "Delete"), () => DeleteLocalBranchAsync(repo, b), true));
                 }
                 break;
             case "stash":

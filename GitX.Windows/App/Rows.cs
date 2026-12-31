@@ -1,11 +1,155 @@
+using System.ComponentModel;
 using GitX.Client;
+using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
+using Windows.System;
 using Windows.UI;
+using Windows.UI.Core;
 
 namespace GitX.Desktop;
+
+public sealed class HistoryRowLayoutModel : INotifyPropertyChanged
+{
+    private double graphWidth = 88;
+    private double commitWidth = 84;
+    private double authorWidth = 118;
+    private double dateWidth = 88;
+    private double graphScrollOffset;
+
+    public double GraphWidth => graphWidth;
+    public double CommitWidth => commitWidth;
+    public double AuthorWidth => authorWidth;
+    public double DateWidth => dateWidth;
+    public double GraphScrollOffset => graphScrollOffset;
+
+    public event PropertyChangedEventHandler? PropertyChanged;
+    public event Action? ScrollOffsetChanged;
+
+    public Func<double, bool>? HorizontalWheelHandler { get; set; }
+
+    public void Apply(ResolvedHistoryColumnWidths resolved)
+    {
+        if (Math.Abs(graphWidth - resolved.Graph) > 0.01)
+        {
+            graphWidth = resolved.Graph;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(GraphWidth)));
+        }
+        if (Math.Abs(commitWidth - resolved.Commit) > 0.01)
+        {
+            commitWidth = resolved.Commit;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(CommitWidth)));
+        }
+        if (Math.Abs(authorWidth - resolved.Author) > 0.01)
+        {
+            authorWidth = resolved.Author;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(AuthorWidth)));
+        }
+        if (Math.Abs(dateWidth - resolved.Date) > 0.01)
+        {
+            dateWidth = resolved.Date;
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(DateWidth)));
+        }
+    }
+
+    public void UpdateScrollOffset(double offset)
+    {
+        if (Math.Abs(graphScrollOffset - offset) <= 0.01) return;
+        graphScrollOffset = offset;
+        ScrollOffsetChanged?.Invoke();
+    }
+
+    public void HandlePointerWheel(UIElement relativeTo, PointerRoutedEventArgs args)
+    {
+        var props = args.GetCurrentPoint(relativeTo).Properties;
+        int delta = props.MouseWheelDelta;
+        if (delta == 0) return;
+
+        bool isHorizontal = props.IsHorizontalMouseWheel;
+        bool shiftDown = InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift)
+            .HasFlag(CoreVirtualKeyStates.Down);
+        if (!isHorizontal && !shiftDown) return;
+
+        double offsetDelta = isHorizontal ? (delta / 120.0) * 48.0 : (-delta / 120.0) * 48.0;
+        if (HorizontalWheelHandler?.Invoke(offsetDelta) == true)
+            args.Handled = true;
+    }
+}
+
+public sealed partial class ClippedGraphHost : Grid
+{
+    public Canvas GraphCanvas { get; } = new();
+    private readonly TranslateTransform shift = new();
+    private HistoryRowLayoutModel? layout;
+    private bool subscribed;
+
+    public ClippedGraphHost()
+    {
+        Background = GitXPalette.TransparentBrush;
+        GraphCanvas.HorizontalAlignment = HorizontalAlignment.Left;
+        GraphCanvas.VerticalAlignment = VerticalAlignment.Stretch;
+        GraphCanvas.RenderTransform = shift;
+        Children.Add(GraphCanvas);
+        SizeChanged += (_, _) => UpdateClip();
+        Loaded += (_, _) => Subscribe();
+        Unloaded += (_, _) => Unsubscribe();
+        PointerWheelChanged += (_, args) => layout?.HandlePointerWheel(this, args);
+    }
+
+    public void BindLayout(HistoryRowLayoutModel? next)
+    {
+        if (ReferenceEquals(layout, next))
+        {
+            if (layout != null) shift.X = -layout.GraphScrollOffset;
+            return;
+        }
+        Unsubscribe();
+        layout = next;
+        if (layout != null)
+        {
+            shift.X = -layout.GraphScrollOffset;
+            if (IsLoaded) Subscribe();
+        }
+        else
+        {
+            shift.X = 0;
+        }
+    }
+
+    public void UnbindLayout() => BindLayout(null);
+
+    private void Subscribe()
+    {
+        if (subscribed || layout == null) return;
+        layout.ScrollOffsetChanged += OnScrollOffsetChanged;
+        subscribed = true;
+        shift.X = -layout.GraphScrollOffset;
+    }
+
+    private void Unsubscribe()
+    {
+        if (!subscribed || layout == null) return;
+        layout.ScrollOffsetChanged -= OnScrollOffsetChanged;
+        subscribed = false;
+    }
+
+    private void OnScrollOffsetChanged()
+    {
+        if (layout != null) shift.X = -layout.GraphScrollOffset;
+    }
+
+    private void UpdateClip()
+    {
+        if (ActualWidth <= 0 || ActualHeight <= 0) return;
+        Clip = new RectangleGeometry
+        {
+            Rect = new Windows.Foundation.Rect(0, 0, ActualWidth, ActualHeight)
+        };
+    }
+}
 
 public sealed partial class MainWindow
 {
@@ -20,7 +164,7 @@ public sealed partial class MainWindow
             : Value.Code == '?' ? T("未跟踪", "Untracked") : T("未暂存", "Unstaged");
     }
 
-    public sealed record LogItem(Commit Value, double LaneSpacing, double GraphWidth, bool Dark,
+    public sealed record LogItem(Commit Value, double LaneSpacing, HistoryRowLayoutModel Layout, double GraphContentWidth, bool Dark,
         VirtualSegment[]? VirtualSegments = null, BranchMerge? ResultMergeBadge = null,
         double RowHeight = 36, double SubjectFontSize = 12.5, double AuthorFontSize = 12, double MetaFontSize = 11.5)
     {
@@ -67,15 +211,20 @@ public sealed partial class MainWindow
 
     private void GraphChanged(FrameworkElement sender, DataContextChangedEventArgs args)
     {
-        var canvas = (Canvas)sender;
+        var host = (ClippedGraphHost)sender;
+        var canvas = host.GraphCanvas;
         canvas.Children.Clear();
-        if (args.NewValue is not LogItem item) return;
+        if (args.NewValue is not LogItem item)
+        {
+            host.UnbindLayout();
+            return;
+        }
+        host.BindLayout(item.Layout);
         var row = item.Value;
         double fullH = Math.Max(20.0, item.RowHeight);
         double midY = fullH / 2.0;
-        canvas.Width = item.GraphWidth;
-        if (canvas.Clip is not RectangleGeometry rg || rg.Rect.Width != item.GraphWidth || rg.Rect.Height != fullH)
-            canvas.Clip = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, item.GraphWidth, fullH) };
+        canvas.Width = Math.Max(item.GraphContentWidth, item.Layout.GraphWidth);
+        canvas.Height = fullH;
         double X(int lane) => 12 + lane * item.LaneSpacing;
         var cardBg = GitXPalette.CardBrush(item.Dark);
 

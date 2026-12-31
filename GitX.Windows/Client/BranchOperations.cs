@@ -24,8 +24,48 @@ public sealed record BranchCatalog(string[] Remotes, BranchRef[] Local, BranchRe
     }
 }
 
+public sealed class UnmergedBranchDeleteException(string branchName, string details)
+    : Exception(details)
+{
+    public string BranchName { get; } = branchName;
+}
+
 public sealed partial class Repository
 {
+    private static readonly IReadOnlyDictionary<string, string> CLocaleEnv = new Dictionary<string, string>
+    {
+        ["LC_ALL"] = "C",
+        ["LANG"] = "C",
+        ["LANGUAGE"] = "C"
+    };
+
+    public static bool IsUnmergedBranchDeleteError(string? stderr, string branchName) =>
+        !string.IsNullOrEmpty(stderr)
+        && !string.IsNullOrEmpty(branchName)
+        && stderr.Contains($"branch '{branchName}' is not fully merged", StringComparison.Ordinal);
+
+    public async Task DeleteBranchAsync(string name, bool force = false, CancellationToken token = default)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.StartsWith('-'))
+            throw new ArgumentException("名称无效。 / Invalid name.");
+
+        if (force)
+        {
+            await Git(["branch", "-D", "--", name], token).ConfigureAwait(false);
+            return;
+        }
+
+        var (exitCode, _, stderr) = await GitResult(["branch", "-d", "--", name], token, extraEnv: CLocaleEnv)
+            .ConfigureAwait(false);
+        if (exitCode == 0) return;
+
+        var trimmed = stderr.Trim();
+        if (IsUnmergedBranchDeleteError(trimmed, name))
+            throw new UnmergedBranchDeleteException(name, trimmed);
+
+        throw new IOException(string.IsNullOrWhiteSpace(trimmed) ? $"git branch -d ({exitCode})" : trimmed);
+    }
+
     public async Task<BranchCatalog> Branches(CancellationToken token)
     {
         var remotes = await Names("remote", token);

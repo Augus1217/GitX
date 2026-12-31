@@ -401,7 +401,6 @@
                                     <Grid RowSpacing="8">
                                         <Grid.RowDefinitions>
                                             <RowDefinition Height="Auto"/>
-                                            <RowDefinition Height="Auto"/>
                                             <RowDefinition Height="*"/>
                                         </Grid.RowDefinitions>
                                         <Grid ColumnSpacing="8">
@@ -420,57 +419,86 @@
                                             </StackPanel>
                                             <TextBox x:Name="HistoryFilter" Grid.Column="2" TextChanged="HistoryFilterChanged" CornerRadius="8" FontSize="12" BorderThickness="1"/>
                                         </Grid>
-                                        <Border Grid.Row="1" Background="{ThemeResource GitXPillBrush}" CornerRadius="7" Padding="10,5">
-                                            <Grid ColumnSpacing="8">
-                                                <Grid.ColumnDefinitions>
-                                                    <ColumnDefinition x:Name="ColGraphCol" Width="88"/>
-                                                    <ColumnDefinition Width="*"/>
-                                                    <ColumnDefinition Width="82"/>
-                                                    <ColumnDefinition Width="120"/>
-                                                    <ColumnDefinition Width="92"/>
-                                                </Grid.ColumnDefinitions>
-                                                <TextBlock x:Name="ColGraph" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}"/>
-                                                <TextBlock x:Name="ColDesc" Grid.Column="1" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}"/>
-                                                <TextBlock x:Name="ColHash" Grid.Column="2" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}"/>
-                                                <TextBlock x:Name="ColAuthor" Grid.Column="3" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}"/>
-                                                <TextBlock x:Name="ColTime" Grid.Column="4" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" HorizontalAlignment="Right"/>
-                                            </Grid>
-                                        </Border>
-                                        <ListView x:Name="History" Grid.Row="2" SelectionChanged="HistorySelectionChanged" IsItemClickEnabled="True" ItemClick="HistoryItemClicked" DoubleTapped="HistoryDoubleTapped">
-                                            <ListView.ItemContainerStyle>
-                                                <Style TargetType="ListViewItem">
-                                                    <Setter Property="MinHeight" Value="20"/>
-                                                    <Setter Property="Padding" Value="8,0,8,0"/>
-                                                    <Setter Property="Margin" Value="0"/>
-                                                    <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
-                                                </Style>
-                                            </ListView.ItemContainerStyle>
-                                            <ListView.ItemTemplate>
-                                                <DataTemplate>
-                                                    <Grid Height="{Binding RowHeight}" ColumnSpacing="8">
+                                        <Grid x:Name="HistoryTableHost" Grid.Row="1" SizeChanged="HistoryTableSizeChanged">
+                                            <Grid.RowDefinitions>
+                                                <RowDefinition Height="Auto"/>
+                                                <RowDefinition Height="*"/>
+                                                <RowDefinition Height="Auto"/>
+                                            </Grid.RowDefinitions>
+                                            <Grid Grid.Row="0" Margin="0,0,0,4">
+                                                <Border x:Name="HistoryHeaderBorder" Background="{ThemeResource GitXPillBrush}" CornerRadius="7" Padding="10,5,12,5">
+                                                    <Grid ColumnSpacing="0">
                                                         <Grid.ColumnDefinitions>
-                                                            <ColumnDefinition Width="Auto"/>
+                                                            <ColumnDefinition x:Name="ColGraphCol" Width="88"/>
                                                             <ColumnDefinition Width="*"/>
-                                                            <ColumnDefinition Width="82"/>
-                                                            <ColumnDefinition Width="120"/>
-                                                            <ColumnDefinition Width="92"/>
+                                                            <ColumnDefinition x:Name="ColHashCol" Width="84"/>
+                                                            <ColumnDefinition x:Name="ColAuthorCol" Width="118"/>
+                                                            <ColumnDefinition x:Name="ColTimeCol" Width="88"/>
                                                         </Grid.ColumnDefinitions>
-                                                        <Canvas DataContextChanged="GraphChanged" Height="{Binding RowHeight}" Width="{Binding GraphWidth}"/>
-                                                        <Grid Grid.Column="1" ColumnSpacing="6" VerticalAlignment="Center">
-                                                            <Grid.ColumnDefinitions>
-                                                                <ColumnDefinition Width="Auto"/>
-                                                                <ColumnDefinition Width="*"/>
-                                                            </Grid.ColumnDefinitions>
-                                                            <StackPanel DataContextChanged="RefsChanged" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
-                                                            <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="{Binding SubjectFontSize}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                        </Grid>
-                                                        <TextBlock Grid.Column="2" Text="{Binding ShortHash}" FontFamily="Consolas" FontSize="{Binding MetaFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="3" Text="{Binding Author}" FontSize="{Binding AuthorFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
-                                                        <TextBlock Grid.Column="4" Text="{Binding RelativeTime}" FontSize="{Binding MetaFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                                                        <TextBlock x:Name="ColGraph" Padding="0,0,6,0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis" PointerWheelChanged="HistoryGraphHeaderWheelChanged"/>
+                                                        <TextBlock x:Name="ColDesc" Grid.Column="1" Padding="8,0,8,0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock x:Name="ColHash" Grid.Column="2" Padding="8,0,6,0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock x:Name="ColAuthor" Grid.Column="3" Padding="8,0,6,0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis"/>
+                                                        <TextBlock x:Name="ColTime" Grid.Column="4" Padding="8,0,0,0" FontSize="11" FontWeight="SemiBold" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
                                                     </Grid>
-                                                </DataTemplate>
-                                            </ListView.ItemTemplate>
-                                        </ListView>
+                                                </Border>
+                                                <Canvas x:Name="HistoryHeaderHandlesCanvas" VerticalAlignment="Stretch"/>
+                                            </Grid>
+                                            <Grid Grid.Row="1">
+                                                <ListView x:Name="History" SelectionChanged="HistorySelectionChanged" IsItemClickEnabled="True" ItemClick="HistoryItemClicked" DoubleTapped="HistoryDoubleTapped">
+                                                    <ListView.ItemContainerStyle>
+                                                        <Style TargetType="ListViewItem">
+                                                            <Setter Property="MinHeight" Value="20"/>
+                                                            <Setter Property="Padding" Value="10,0,12,0"/>
+                                                            <Setter Property="Margin" Value="0"/>
+                                                            <Setter Property="HorizontalContentAlignment" Value="Stretch"/>
+                                                        </Style>
+                                                    </ListView.ItemContainerStyle>
+                                                    <ListView.ItemTemplate>
+                                                        <DataTemplate>
+                                                            <Grid Height="{Binding RowHeight}" ColumnSpacing="0">
+                                                                <Grid.ColumnDefinitions>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="*"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                    <ColumnDefinition Width="Auto"/>
+                                                                </Grid.ColumnDefinitions>
+                                                                <local:ClippedGraphHost Width="{Binding Layout.GraphWidth}" Height="{Binding RowHeight}" DataContextChanged="GraphChanged"/>
+                                                                <Grid Grid.Column="1" Padding="8,0,8,0" ColumnSpacing="6" VerticalAlignment="Center">
+                                                                    <Grid.ColumnDefinitions>
+                                                                        <ColumnDefinition Width="Auto"/>
+                                                                        <ColumnDefinition Width="*"/>
+                                                                    </Grid.ColumnDefinitions>
+                                                                    <StackPanel DataContextChanged="RefsChanged" Orientation="Horizontal" Spacing="4" VerticalAlignment="Center"/>
+                                                                    <TextBlock Grid.Column="1" Text="{Binding Subject}" FontSize="{Binding SubjectFontSize}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                </Grid>
+                                                                <TextBlock Grid.Column="2" Width="{Binding Layout.CommitWidth}" Padding="8,0,6,0" Text="{Binding ShortHash}" FontFamily="Consolas" FontSize="{Binding MetaFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                <TextBlock Grid.Column="3" Width="{Binding Layout.AuthorWidth}" Padding="8,0,6,0" Text="{Binding Author}" FontSize="{Binding AuthorFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                                <TextBlock Grid.Column="4" Width="{Binding Layout.DateWidth}" Padding="8,0,0,0" Text="{Binding RelativeTime}" FontSize="{Binding MetaFontSize}" Foreground="{ThemeResource GitXTextSecondaryBrush}" TextAlignment="Right" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+                                                            </Grid>
+                                                        </DataTemplate>
+                                                    </ListView.ItemTemplate>
+                                                </ListView>
+                                                <Grid x:Name="HistoryGraphOverflowHost" Margin="10,0,0,0" HorizontalAlignment="Left" IsHitTestVisible="False" Visibility="Collapsed">
+                                                    <Border x:Name="HistoryGraphFadeLeft" Width="10" HorizontalAlignment="Left" Visibility="Collapsed"/>
+                                                    <Border x:Name="HistoryGraphFadeRight" Width="12" HorizontalAlignment="Right" Visibility="Collapsed"/>
+                                                </Grid>
+                                            </Grid>
+                                            <Grid x:Name="HistoryGraphScrollbarRow" Grid.Row="2" Visibility="Collapsed" Margin="10,2,0,0" HorizontalAlignment="Left" Height="14" Background="Transparent"
+                                                  PointerEntered="HistoryGraphScrollbarEntered" PointerExited="HistoryGraphScrollbarExited"
+                                                  PointerPressed="HistoryGraphScrollbarPressed" PointerMoved="HistoryGraphScrollbarMoved"
+                                                  PointerReleased="HistoryGraphScrollbarReleased" PointerCaptureLost="HistoryGraphScrollbarReleased"
+                                                  PointerWheelChanged="HistoryGraphHeaderWheelChanged">
+                                                <Border x:Name="HistoryGraphScrollTrack" Height="4.5" CornerRadius="3" VerticalAlignment="Center"/>
+                                                <Canvas Height="14" IsHitTestVisible="False">
+                                                    <Border x:Name="HistoryGraphScrollThumb" Height="4.5" CornerRadius="3" Canvas.Top="4.75"/>
+                                                </Canvas>
+                                            </Grid>
+                                            <Canvas x:Name="HistoryColumnDragGuideCanvas" Grid.RowSpan="2" IsHitTestVisible="False" Visibility="Collapsed">
+                                                <Border x:Name="HistoryColumnDragGuide" Width="1"/>
+                                            </Canvas>
+                                        </Grid>
                                     </Grid>
                                 </Border>
 

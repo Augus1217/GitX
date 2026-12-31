@@ -170,7 +170,7 @@ public sealed partial class MainWindow
         Choose("切换本地分支", "Switch branch", "switch");
         Entry(refs, T("跟踪远程分支…", "Track remote branch…"), () => NewBranchDialog(selectRemote: true));
         Choose("合并到当前分支", "Merge into current", "merge");
-        Choose("删除已合并分支", "Delete merged branch", "delete");
+        Choose("删除分支", "Delete branch", "delete");
         New("新建标签", "New tag", "tag");
         Choose("推送标签至 origin", "Push tag to origin", "publish", "tag");
         Choose("删除本地标签", "Delete local tag", "untag", "tag");
@@ -186,7 +186,13 @@ public sealed partial class MainWindow
             var c = item.Value;
             var info = $"{c.ShortHash}  {c.Subject}\n{repo!.Root}";
             if (op == "hard") info += T("\n将永久丢弃本地已跟踪的更改。", "\nLocal tracked changes will be permanently lost.");
-            if (await Ask(T(zh, en), Note(info), T(zh, en))) await RunGit(() => repo.Action(op, c.Hash));
+            if (await Ask(T(zh, en), Note(info), T(zh, en)))
+            {
+                if (op is "soft" or "mixed" or "hard")
+                    await RunWithDetachedHeadGuardAsync($"Reset --{op} {c.ShortHash}", c.Hash, () => RunGit(() => repo.Action(op, c.Hash)));
+                else
+                    await RunGit(() => repo.Action(op, c.Hash));
+            }
         });
         At("拣选提交", "Cherry-pick", "pick");
         At("回退提交", "Revert", "revert");
@@ -310,6 +316,7 @@ public sealed partial class MainWindow
         if (!await Ask(title, choice, title)) return;
         string name = names[choice.SelectedIndex];
         if (operation == "switch") { await ActivateLocal(name); return; }
+        if (operation == "delete") { await DeleteLocalBranchAsync(repo, name); return; }
         if (kind == "stash" && !(await repo.Names(kind, lifetime.Token)).SequenceEqual(names))
             throw new InvalidOperationException(T("贮藏列表已变化", "Stashes changed"));
         await RunGit(() => repo.Action(operation, name));
