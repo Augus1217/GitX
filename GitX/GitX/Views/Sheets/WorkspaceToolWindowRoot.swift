@@ -107,20 +107,36 @@ struct WorkspaceToolWindowConfigurator: NSViewRepresentable {
     @Binding var isFullScreen: Bool
 
     static func configureWindow(_ window: NSWindow, themeMode: AppThemeMode) {
-        window.styleMask.insert(.resizable)
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .none
-        window.isMovableByWindowBackground = false
+        if !window.styleMask.contains(.resizable) {
+            window.styleMask.insert(.resizable)
+        }
+        if !window.collectionBehavior.contains(.fullScreenPrimary) {
+            window.collectionBehavior.insert(.fullScreenPrimary)
+        }
+        if !window.titlebarAppearsTransparent {
+            window.titlebarAppearsTransparent = true
+        }
+        if window.titleVisibility != .hidden {
+            window.titleVisibility = .hidden
+        }
+        if window.titlebarSeparatorStyle != .none {
+            window.titlebarSeparatorStyle = .none
+        }
+        if window.isMovableByWindowBackground {
+            window.isMovableByWindowBackground = false
+        }
 
+        let targetAppearanceName: NSAppearance.Name?
         switch themeMode {
         case .system:
-            window.appearance = nil
+            targetAppearanceName = nil
         case .light:
-            window.appearance = NSAppearance(named: .aqua)
+            targetAppearanceName = .aqua
         case .dark:
-            window.appearance = NSAppearance(named: .darkAqua)
+            targetAppearanceName = .darkAqua
+        }
+        if window.appearance?.name != targetAppearanceName {
+            window.appearance = targetAppearanceName.flatMap(NSAppearance.init(named:))
         }
     }
 
@@ -143,9 +159,10 @@ struct WorkspaceToolWindowConfigurator: NSViewRepresentable {
         let store = self.store
         let themeMode = self.themeMode
         let binding = $isFullScreen
-        view.onWindowReady = { window in
+        view.onWindowReady = { [weak view] window in
             Self.configureWindow(window, themeMode: themeMode)
             store.registerToolWindow(window, for: windowId)
+            view?.markConfigured(window: window, themeMode: themeMode, windowId: windowId)
             let fullScreen = window.styleMask.contains(.fullScreen)
             if binding.wrappedValue != fullScreen {
                 binding.wrappedValue = fullScreen
@@ -156,9 +173,10 @@ struct WorkspaceToolWindowConfigurator: NSViewRepresentable {
                 binding.wrappedValue = fullScreen
             }
         }
-        if let window = view.window {
+        if let window = view.window, !view.isConfigured(window: window, themeMode: themeMode, windowId: windowId) {
             Self.configureWindow(window, themeMode: themeMode)
             store.registerToolWindow(window, for: windowId)
+            view.markConfigured(window: window, themeMode: themeMode, windowId: windowId)
             view.installObservers(for: window)
         }
     }
@@ -169,10 +187,26 @@ struct WorkspaceToolWindowConfigurator: NSViewRepresentable {
         var onFullScreenChanged: ((Bool) -> Void)?
         private var observers: [NSObjectProtocol] = []
         private weak var observedWindow: NSWindow?
+        private weak var lastConfiguredWindow: NSWindow?
+        private var lastThemeMode: AppThemeMode?
+        private var lastRegisteredId: UUID?
+
+        func isConfigured(window: NSWindow, themeMode: AppThemeMode, windowId: UUID) -> Bool {
+            lastConfiguredWindow === window
+                && lastThemeMode == themeMode
+                && lastRegisteredId == windowId
+        }
+
+        func markConfigured(window: NSWindow, themeMode: AppThemeMode, windowId: UUID) {
+            lastConfiguredWindow = window
+            lastThemeMode = themeMode
+            lastRegisteredId = windowId
+        }
 
         override func viewWillMove(toWindow newWindow: NSWindow?) {
             if newWindow == nil {
                 removeObservers()
+                lastConfiguredWindow = nil
             }
             super.viewWillMove(toWindow: newWindow)
         }
@@ -234,34 +268,43 @@ struct WorkspaceToolWindowConfigurator: NSViewRepresentable {
 @MainActor
 struct ResizableSheetWindowConfigurator: NSViewRepresentable {
     static func configureSheetWindow(_ window: NSWindow) {
-        window.styleMask.insert(.resizable)
+        if !window.styleMask.contains(.resizable) {
+            window.styleMask.insert(.resizable)
+        }
     }
 
     func makeNSView(context: Context) -> SheetAccessorView {
         let view = SheetAccessorView()
         DispatchQueue.main.async {
-            if let window = view.window, window.isSheet || window.sheetParent != nil {
-                Self.configureSheetWindow(window)
-            }
+            view.configureIfNeeded()
         }
         return view
     }
 
     func updateNSView(_ nsView: SheetAccessorView, context: Context) {
-        DispatchQueue.main.async {
-            if let window = nsView.window, window.isSheet || window.sheetParent != nil {
-                Self.configureSheetWindow(window)
-            }
+        if let window = nsView.window, nsView.needsConfiguration(for: window) {
+            nsView.configureIfNeeded()
         }
     }
 
     @MainActor
     final class SheetAccessorView: NSView {
+        private weak var lastConfiguredWindow: NSWindow?
+
+        func needsConfiguration(for window: NSWindow) -> Bool {
+            lastConfiguredWindow !== window || ((window.isSheet || window.sheetParent != nil) && !window.styleMask.contains(.resizable))
+        }
+
+        func configureIfNeeded() {
+            guard let window, window.isSheet || window.sheetParent != nil else { return }
+            guard needsConfiguration(for: window) else { return }
+            ResizableSheetWindowConfigurator.configureSheetWindow(window)
+            lastConfiguredWindow = window
+        }
+
         override func viewDidMoveToWindow() {
             super.viewDidMoveToWindow()
-            if let window, window.isSheet || window.sheetParent != nil {
-                ResizableSheetWindowConfigurator.configureSheetWindow(window)
-            }
+            configureIfNeeded()
         }
     }
 }

@@ -1812,6 +1812,24 @@ struct WindowTitlebarZoomTests {
         #expect(clampedResult.targetFrame.width == 1280)
         #expect(clampedResult.targetFrame.height == 760)
     }
+
+    @Test func easedProgressAndInterpolatedFrameSupportSmoothZoom() {
+        #expect(WindowTitlebarZoom.easedProgress(-0.5) == 0)
+        #expect(WindowTitlebarZoom.easedProgress(0) == 0)
+        #expect(WindowTitlebarZoom.easedProgress(1) == 1)
+        #expect(WindowTitlebarZoom.easedProgress(1.5) == 1)
+        #expect(WindowTitlebarZoom.easedProgress(0.5) > 0.5)
+
+        let start = NSRect(x: 100, y: 100, width: 900, height: 600)
+        let target = NSRect(x: 0, y: 25, width: 1728, height: 1055)
+        #expect(WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 0) == start)
+        #expect(WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 1) == target)
+
+        let mid = WindowTitlebarZoom.interpolatedFrame(from: start, to: target, progress: 0.5)
+        #expect(mid.width > start.width && mid.width < target.width)
+        #expect(mid.height > start.height && mid.height < target.height)
+        #expect(mid.minX < start.minX && mid.minX > target.minX)
+    }
 }
 
 struct GlassContextMenuLayoutTests {

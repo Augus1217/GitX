@@ -661,7 +661,7 @@ struct CompareRevisionsSheet: View {
                 }
             }
         }
-        .glassCard(cornerRadius: 16, padding: 0)
+        .glassCard(cornerRadius: 16, padding: 0, shadowStyle: .lightweight(radius: 8))
     }
 
     private func compareFileRow(_ file: CompareFileStat, accent: Color, indent: CGFloat, showDir: Bool) -> some View {

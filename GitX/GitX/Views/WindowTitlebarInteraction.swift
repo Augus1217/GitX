@@ -1,9 +1,129 @@
 import AppKit
+import QuartzCore
 import SwiftUI
+
+@MainActor
+private final class DisplayLinkWindowFrameAnimator: NSObject {
+    private weak var window: NSWindow?
+    private let startFrame: NSRect
+    private let targetFrame: NSRect
+    private let duration: TimeInterval
+    private let maxFPS: Float
+    private var displayLink: CADisplayLink?
+    private var startTimestamp: CFTimeInterval?
+    private var onComplete: (() -> Void)?
+
+    init(
+        window: NSWindow,
+        from startFrame: NSRect,
+        to targetFrame: NSRect,
+        duration: TimeInterval = 0.24,
+        onComplete: @escaping () -> Void
+    ) {
+        self.window = window
+        self.startFrame = startFrame
+        self.targetFrame = targetFrame
+        self.duration = duration
+        let screenMaxFPS = window.screen?.maximumFramesPerSecond ?? 120
+        self.maxFPS = Float(max(60, screenMaxFPS))
+        self.onComplete = onComplete
+        super.init()
+    }
+
+    func start() {
+        guard let window else {
+            finish()
+            return
+        }
+        let link = window.displayLink(target: self, selector: #selector(handleTick(_:)))
+        link.preferredFrameRateRange = CAFrameRateRange(
+            minimum: 60,
+            maximum: maxFPS,
+            preferred: maxFPS
+        )
+        link.add(to: .main, forMode: .common)
+        self.displayLink = link
+    }
+
+    func cancel() {
+        displayLink?.invalidate()
+        displayLink = nil
+        onComplete = nil
+    }
+
+    @objc private func handleTick(_ link: CADisplayLink) {
+        guard let window else {
+            cancel()
+            return
+        }
+
+        let start: CFTimeInterval
+        if let existing = startTimestamp {
+            start = existing
+        } else {
+            let initialStep = max(link.duration, 1.0 / Double(maxFPS))
+            start = link.timestamp - initialStep
+            startTimestamp = start
+        }
+
+        let now = link.targetTimestamp > 0 ? link.targetTimestamp : link.timestamp
+        let rawProgress = min(1.0, max(0.0, (now - start) / duration))
+
+        if rawProgress >= 1.0 {
+            CATransaction.begin()
+            CATransaction.setDisableActions(true)
+            window.setFrame(targetFrame, display: true)
+            CATransaction.commit()
+            finish()
+            return
+        }
+
+        let nextFrame = WindowTitlebarZoom.interpolatedFrame(
+            from: startFrame,
+            to: targetFrame,
+            progress: rawProgress
+        )
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        window.setFrame(nextFrame, display: false)
+        CATransaction.commit()
+    }
+
+    private func finish() {
+        let completion = onComplete
+        displayLink?.invalidate()
+        displayLink = nil
+        onComplete = nil
+        completion?()
+    }
+}
 
 @MainActor
 enum WindowTitlebarZoom {
     private static let restoreFrames = NSMapTable<NSWindow, NSValue>.weakToStrongObjects()
+    private static let activeAnimators = NSMapTable<NSWindow, DisplayLinkWindowFrameAnimator>.weakToStrongObjects()
+
+    static func easedProgress(_ progress: Double) -> Double {
+        let t = min(1.0, max(0.0, progress))
+        return 1.0 - pow(1.0 - t, 3.0)
+    }
+
+    static func interpolatedFrame(from start: NSRect, to target: NSRect, progress: Double) -> NSRect {
+        let k = CGFloat(easedProgress(progress))
+        return NSRect(
+            x: start.origin.x + (target.origin.x - start.origin.x) * k,
+            y: start.origin.y + (target.origin.y - start.origin.y) * k,
+            width: start.size.width + (target.size.width - start.size.width) * k,
+            height: start.size.height + (target.size.height - start.size.height) * k
+        )
+    }
+
+    static func cancelAnimation(for window: NSWindow) {
+        if let existing = activeAnimators.object(forKey: window) {
+            existing.cancel()
+            activeAnimators.removeObject(forKey: window)
+        }
+    }
 
     static func isEffectivelyMaximized(
         frame: NSRect,
@@ -56,6 +176,8 @@ enum WindowTitlebarZoom {
             return
         }
 
+        cancelAnimation(for: window)
+
         let saved = restoreFrames.object(forKey: window)?.rectValue
         let decision = nextFrame(
             currentFrame: window.frame,
@@ -69,7 +191,22 @@ enum WindowTitlebarZoom {
             restoreFrames.removeObject(forKey: window)
         }
 
-        window.setFrame(decision.targetFrame, display: true, animate: true)
+        if NSWorkspace.shared.accessibilityDisplayShouldReduceMotion {
+            window.setFrame(decision.targetFrame, display: true, animate: false)
+            return
+        }
+
+        let animator = DisplayLinkWindowFrameAnimator(
+            window: window,
+            from: window.frame,
+            to: decision.targetFrame
+        ) { [weak window] in
+            if let window {
+                activeAnimators.removeObject(forKey: window)
+            }
+        }
+        activeAnimators.setObject(animator, forKey: window)
+        animator.start()
     }
 }
 
@@ -94,6 +231,7 @@ final class TitlebarDragZoomNSView: NSView {
             return
         }
         if event.clickCount == 1 {
+            WindowTitlebarZoom.cancelAnimation(for: window)
             window.performDrag(with: event)
         }
     }

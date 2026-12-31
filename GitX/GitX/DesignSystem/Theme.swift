@@ -184,7 +184,6 @@ struct AmbientCanvasBackground: View {
                 endRadius: 560
             )
         }
-        .drawingGroup()
         .ignoresSafeArea()
     }
 }

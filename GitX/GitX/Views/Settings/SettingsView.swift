@@ -1073,11 +1073,15 @@ private struct SettingsInputRow<Field: View>: View {
 
 private final class SettingsWindowAccessorNSView: NSView {
     var onWindowReady: ((NSWindow) -> Void)?
+    weak var lastConfiguredWindow: NSWindow?
+    var lastThemeMode: AppThemeMode?
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         if let window {
             onWindowReady?(window)
+        } else {
+            lastConfiguredWindow = nil
         }
     }
 }
@@ -1087,43 +1091,66 @@ private struct SettingsWindowConfigurator: NSViewRepresentable {
 
     func makeNSView(context: Context) -> SettingsWindowAccessorNSView {
         let view = SettingsWindowAccessorNSView()
-        view.onWindowReady = { window in
+        view.onWindowReady = { [weak view] window in
             configure(window)
+            view?.lastConfiguredWindow = window
+            view?.lastThemeMode = themeMode
         }
         DispatchQueue.main.async {
             if let window = view.window {
                 configure(window)
+                view.lastConfiguredWindow = window
+                view.lastThemeMode = themeMode
             }
         }
         return view
     }
 
     func updateNSView(_ nsView: SettingsWindowAccessorNSView, context: Context) {
-        nsView.onWindowReady = { window in
+        nsView.onWindowReady = { [weak nsView] window in
             configure(window)
+            nsView?.lastConfiguredWindow = window
+            nsView?.lastThemeMode = themeMode
         }
-        DispatchQueue.main.async {
-            if let window = nsView.window {
-                configure(window)
-            }
+        if let window = nsView.window,
+           nsView.lastConfiguredWindow !== window || nsView.lastThemeMode != themeMode {
+            configure(window)
+            nsView.lastConfiguredWindow = window
+            nsView.lastThemeMode = themeMode
         }
     }
 
     private func configure(_ window: NSWindow) {
-        window.styleMask.insert(.resizable)
-        window.collectionBehavior.insert(.fullScreenPrimary)
-        window.titlebarAppearsTransparent = true
-        window.titleVisibility = .hidden
-        window.titlebarSeparatorStyle = .none
-        window.isMovableByWindowBackground = true
+        if !window.styleMask.contains(.resizable) {
+            window.styleMask.insert(.resizable)
+        }
+        if !window.collectionBehavior.contains(.fullScreenPrimary) {
+            window.collectionBehavior.insert(.fullScreenPrimary)
+        }
+        if !window.titlebarAppearsTransparent {
+            window.titlebarAppearsTransparent = true
+        }
+        if window.titleVisibility != .hidden {
+            window.titleVisibility = .hidden
+        }
+        if window.titlebarSeparatorStyle != .none {
+            window.titlebarSeparatorStyle = .none
+        }
+        if !window.isMovableByWindowBackground {
+            window.isMovableByWindowBackground = true
+        }
 
+        let targetAppearanceName: NSAppearance.Name?
         switch themeMode {
         case .system:
-            window.appearance = nil
+            targetAppearanceName = nil
         case .light:
-            window.appearance = NSAppearance(named: .aqua)
+            targetAppearanceName = .aqua
         case .dark:
-            window.appearance = NSAppearance(named: .darkAqua)
+            targetAppearanceName = .darkAqua
+        }
+        if window.appearance?.name != targetAppearanceName {
+            window.appearance = targetAppearanceName.flatMap(NSAppearance.init(named:))
         }
     }
 }
