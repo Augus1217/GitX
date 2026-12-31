@@ -9,10 +9,14 @@ namespace GitX.Desktop;
 
 public sealed partial class MainWindow
 {
-    private async Task OpenSettings()
+    private Task OpenSettings()
     {
+        if (FindToolWindow("settings") is { } existing)
+        {
+            existing.Activate();
+            return Task.CompletedTask;
+        }
         settingsDialogOpen = true;
-        Release? pendingRelease = null;
         string activeTab = "general"; // "general" | "layout" | "ai"
         var layoutTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(80) };
         bool layoutDirty = false;
@@ -81,26 +85,41 @@ public sealed partial class MainWindow
         static string HostOf(string url) =>
             Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) ? uri.Host : url.Trim();
 
-        var dialog = new ContentDialog
+        GitXToolWindow? toolWin = null;
+        var shell = new Grid
         {
-            XamlRoot = Shell.XamlRoot,
-            RequestedTheme = Shell.RequestedTheme
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 12
         };
-        dialog.Resources["ContentDialogMaxWidth"] = 700d;
-        dialog.Resources["ContentDialogMinWidth"] = 560d;
+        shell.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        shell.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
-        var shell = new StackPanel { Spacing = 12, MinWidth = 520 };
+        var tabBarHost = new Border
+        {
+            HorizontalAlignment = HorizontalAlignment.Left
+        };
+        var tabBarContainer = new Border
+        {
+            MaxWidth = 780,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Child = tabBarHost
+        };
+        var bodyHost = new StackPanel
+        {
+            Spacing = 10,
+            MaxWidth = 780,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Padding = new Thickness(0, 2, 12, 16)
+        };
         var scroller = new ScrollViewer
         {
-            MaxHeight = Math.Clamp(Shell.ActualHeight - 310, 220, 430),
-            VerticalScrollBarVisibility = ScrollBarVisibility.Auto
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+            Content = bodyHost
         };
-        var bodyHost = new StackPanel { Spacing = 10, Padding = new Thickness(0, 2, 14, 14) };
-        scroller.Content = bodyHost;
-        var tabBarHost = new Border { HorizontalAlignment = HorizontalAlignment.Left };
-        shell.Children.Add(tabBarHost);
+        shell.Children.Add(tabBarContainer);
+        Grid.SetRow(scroller, 1);
         shell.Children.Add(scroller);
-        dialog.Content = shell;
 
         Border MakeCard(string title, string glyph, Color tint, IEnumerable<UIElement> rows)
         {
@@ -217,9 +236,8 @@ public sealed partial class MainWindow
         {
             if (dialogClosed) return;
             var dark = IsDark;
-            dialog.RequestedTheme = Shell.RequestedTheme;
-            dialog.Title = T("设置", "Settings");
-            dialog.CloseButtonText = T("完成", "Done");
+            toolWin?.SetTitle(T("设置", "Settings"));
+            toolWin?.ApplyTheme(Shell.RequestedTheme, dark);
 
             tabBarHost.Child = SegmentedControl(
                 [("general", T("通用", "General")), ("layout", T("字体与间距", "Text & Spacing")), ("ai", T("AI 助手", "AI Assistant"))],
@@ -603,10 +621,12 @@ public sealed partial class MainWindow
                         CornerRadius = new CornerRadius(9), Padding = new Thickness(12, 6, 12, 6), FontSize = 12,
                         VerticalAlignment = VerticalAlignment.Center
                     };
-                    viewBtn.Click += (_, _) =>
+                    viewBtn.Click += async (_, _) =>
                     {
-                        pendingRelease = readyRelease;
-                        dialog.Hide();
+                        var targetRelease = readyRelease;
+                        toolWin?.Close();
+                        Activate();
+                        await CheckUpdate(false, targetRelease);
                     };
                     var actionRow = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
                     actionRow.Children.Add(recheckBtn);
@@ -1281,6 +1301,26 @@ public sealed partial class MainWindow
         }
 
         Render();
+        toolWin = CreateToolWindow(
+            T("设置", "Settings"),
+            "\uE713",
+            GitXPalette.AccentColor(1),
+            shell,
+            width: 780,
+            height: 680,
+            minWidth: 580,
+            minHeight: 460,
+            sessionKey: "settings",
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                dialogClosed = true;
+                settingsDialogOpen = false;
+                if (layoutDirty) FlushLayoutApply();
+                else layoutTimer.Stop();
+                PersistAiDraft();
+            });
+
         _ = Task.Run(async () =>
         {
             var env = await Repository.GitEnvironment(lifetime.Token);
@@ -1292,21 +1332,6 @@ public sealed partial class MainWindow
                 if (!dialogClosed && activeTab == "general") Render();
             });
         });
-
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            dialogClosed = true;
-            settingsDialogOpen = false;
-            if (layoutDirty) FlushLayoutApply();
-            else layoutTimer.Stop();
-            PersistAiDraft();
-        }
-
-        if (pendingRelease != null)
-            await CheckUpdate(false, pendingRelease);
+        return Task.CompletedTask;
     }
 }

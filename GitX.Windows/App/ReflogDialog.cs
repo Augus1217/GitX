@@ -25,18 +25,26 @@ public sealed partial class MainWindow
     {
         if (repo == null) return;
         var currentRepo = repo;
+        var sessionKey = $"reflog:{currentRepo.Root}";
+        if (FindToolWindow(sessionKey) is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        var repoName = State.Remember(currentRepo.Root).Name;
         var dark = IsDark;
 
         string selectedRef = "HEAD";
         string actionFilter = "all";
         ReflogEntry[] allEntries = [];
         ReflogEntry? activeEntry = null;
-        Func<Task>? pendingFollowUp = null;
 
-        var dialog = CreateWideDialog(out double sheetW, out double sheetH);
-        dialog.CloseButtonText = T("关闭", "Close");
-
-        var root = new Grid { Width = sheetW, Height = sheetH, RowSpacing = 10 };
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -131,7 +139,8 @@ public sealed partial class MainWindow
         body.Children.Add(rightPane);
         Grid.SetRow(body, 2);
         root.Children.Add(body);
-        dialog.Content = root;
+        GitXToolWindow? toolWin = null;
+        Func<Task>? reloadReflog = null;
 
         async Task ShowEntryDetail(ReflogEntry entry)
         {
@@ -148,49 +157,51 @@ public sealed partial class MainWindow
                 Style = (Style)Application.Current.Resources["AccentButtonStyle"],
                 CornerRadius = new CornerRadius(8), Padding = new Thickness(12, 5, 12, 5), FontSize = 11.5
             };
-            recoverBtn.Click += (_, _) =>
+            recoverBtn.Click += async (_, _) =>
             {
                 var target = entry;
-                pendingFollowUp = async () =>
+                var nameBox = new TextBox { Header = T("新分支名称", "Recovery Branch Name"), Text = $"recover/{target.ShortHash}", FontFamily = GitXPalette.MonoFont };
+                var checkoutToggle = new ToggleSwitch { IsOn = true, Header = T("创建后立即切换", "Checkout after creating") };
+                if (await Ask(T("创建恢复分支", "Create Recovery Branch"), Form(nameBox, checkoutToggle), T("创建", "Create"), toolWin?.RootElement.XamlRoot))
                 {
-                    var nameBox = new TextBox { Header = T("新分支名称", "Recovery Branch Name"), Text = $"recover/{target.ShortHash}", FontFamily = GitXPalette.MonoFont };
-                    var checkoutToggle = new ToggleSwitch { IsOn = true, Header = T("创建后立即切换", "Checkout after creating") };
-                    if (await Ask(T("创建恢复分支", "Create Recovery Branch"), Form(nameBox, checkoutToggle), T("创建", "Create")))
+                    var targetName = nameBox.Text;
+                    bool doCheckout = checkoutToggle.IsOn;
+                    await Execute(async () =>
                     {
-                        var targetName = nameBox.Text;
-                        bool doCheckout = checkoutToggle.IsOn;
                         if (doCheckout)
                             await RunWithDetachedHeadGuardAsync(targetName, target.Hash,
                                 () => RunGit(() => currentRepo.RecoverCommitAsBranchAsync(targetName, target.Hash, true)));
                         else
                             await RunGit(() => currentRepo.RecoverCommitAsBranchAsync(targetName, target.Hash, false));
-                    }
-                };
-                dialog.Hide();
+                        if (reloadReflog != null) await reloadReflog();
+                    });
+                }
             };
             var compareBtn = new Button { Content = T("与 HEAD 对比", "Compare vs HEAD"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-            compareBtn.Click += (_, _) =>
+            compareBtn.Click += async (_, _) =>
             {
                 var target = entry;
-                pendingFollowUp = () => ShowCompareResult(
+                await Execute(() => ShowCompareResult(
                     new CompareEndpoint("commit", target.Hash, $"{target.ShortHash}  {target.Subject}"),
                     new CompareEndpoint("branch", snapshot?.Branch ?? "HEAD", snapshot?.Branch ?? "HEAD"),
-                    false);
-                dialog.Hide();
+                    false));
             };
             var pickBtn = new Button { Content = "Cherry-pick", CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-            pickBtn.Click += (_, _) =>
+            pickBtn.Click += async (_, _) =>
             {
                 var hash = entry.Hash;
-                pendingFollowUp = () => RunGit(() => currentRepo.Action("pick", hash));
-                dialog.Hide();
+                await Execute(async () =>
+                {
+                    await RunGit(() => currentRepo.Action("pick", hash));
+                    if (reloadReflog != null) await reloadReflog();
+                });
             };
             var locateBtn = new Button { Content = T("在历史中定位", "Locate"), CornerRadius = new CornerRadius(8), Padding = new Thickness(10, 5, 10, 5), FontSize = 11.5 };
-            locateBtn.Click += (_, _) =>
+            locateBtn.Click += async (_, _) =>
             {
                 var hash = entry.Hash;
-                pendingFollowUp = () => JumpToCommitAsync(hash);
-                dialog.Hide();
+                Activate();
+                await Execute(() => JumpToCommitAsync(hash));
             };
             actions.Children.Add(recoverBtn);
             actions.Children.Add(compareBtn);
@@ -335,9 +346,27 @@ public sealed partial class MainWindow
         refreshBtn.Click += async (_, _) => await ReloadAsync();
         searchBox.TextChanged += (_, _) => RenderList();
 
+        reloadReflog = ReloadAsync;
         RenderFilterBar();
-        await ReloadAsync();
-        await dialog.ShowAsync();
-        if (pendingFollowUp != null) await pendingFollowUp();
+        toolWin = CreateToolWindow(
+            T($"操作历史与恢复 — {repoName}", $"Reflog — {repoName}"),
+            "\uE81C",
+            Color.FromArgb(255, 0x8B, 0x5C, 0xF6),
+            root,
+            width: 1140,
+            height: 740,
+            minWidth: 760,
+            minHeight: 480,
+            sessionKey: sessionKey,
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                leftList.Children.Clear();
+                filesList.Items.Clear();
+                diffHost.Child = null;
+                allEntries = [];
+                activeEntry = null;
+            });
+        _ = ReloadAsync();
     }
 }

@@ -11,6 +11,13 @@ public sealed partial class MainWindow
     {
         if (repo == null) return;
         var currentRepo = repo;
+        var sessionKey = $"rebase:{currentRepo.Root}";
+        if (FindToolWindow(sessionKey) is { } existing)
+        {
+            existing.Activate();
+            return;
+        }
+        var repoName = State.Remember(currentRepo.Root).Name;
         var dark = IsDark;
 
         RebaseSnapshot rebaseSnapshot;
@@ -24,16 +31,12 @@ public sealed partial class MainWindow
         var original = commits.Select(c => new RebaseEntry(c)).ToList();
         var entries = commits.Select(c => new RebaseEntry(c)).ToList();
 
-        var dialog = new ContentDialog
+        var root = new Grid
         {
-            PrimaryButtonText = T($"开始变基 ({entries.Count})", $"Start Rebase ({entries.Count})"),
-            SecondaryButtonText = T("重置", "Reset"),
-            CloseButtonText = T("取消", "Cancel"),
-            DefaultButton = ContentDialogButton.Primary
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
         };
-        ConfigureSheetDialog(dialog, 880);
-
-        var root = new Grid { Width = 840, Height = 560, RowSpacing = 10 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -63,7 +66,7 @@ public sealed partial class MainWindow
         Grid.SetRow(scroller, 2);
         root.Children.Add(scroller);
 
-        var footer = new StackPanel { Spacing = 6 };
+        var footer = new StackPanel { Spacing = 8 };
         var warnBanner = SheetWarningBanner(out var warnText);
         var autoStashCheck = new CheckBox
         {
@@ -71,12 +74,46 @@ public sealed partial class MainWindow
             IsChecked = snapshot?.Changes.Count > 0,
             FontSize = 12
         };
+        var actionBar = new Grid { ColumnSpacing = 8 };
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+        actionBar.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
+
+        var resetBtn = new Button
+        {
+            Content = T("重置", "Reset"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(12, 6, 12, 6),
+            FontSize = 12
+        };
+        var cancelBtn = new Button
+        {
+            Content = T("取消", "Cancel"),
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(14, 6, 14, 6),
+            FontSize = 12
+        };
+        var startBtn = new Button
+        {
+            Content = T($"开始变基 ({entries.Count})", $"Start Rebase ({entries.Count})"),
+            Style = (Style)Application.Current.Resources["AccentButtonStyle"],
+            CornerRadius = new CornerRadius(8),
+            Padding = new Thickness(16, 6, 16, 6),
+            FontSize = 12
+        };
+        actionBar.Children.Add(resetBtn);
+        Grid.SetColumn(cancelBtn, 2);
+        Grid.SetColumn(startBtn, 3);
+        actionBar.Children.Add(cancelBtn);
+        actionBar.Children.Add(startBtn);
+
         footer.Children.Add(warnBanner);
         footer.Children.Add(autoStashCheck);
+        footer.Children.Add(new Border { Height = 1, Background = GitXPalette.BorderBrush(dark) });
+        footer.Children.Add(actionBar);
         Grid.SetRow(footer, 3);
         root.Children.Add(footer);
-
-        dialog.Content = root;
 
         static (string Label, Color Tint) ActionStyle(RebaseAction a) => a switch
         {
@@ -100,8 +137,8 @@ public sealed partial class MainWindow
             }
             var err = Repository.ValidateRebaseEntries(entries);
             SetSheetWarning(warnBanner, warnText, err);
-            dialog.IsPrimaryButtonEnabled = entries.Count > 0 && err == null;
-            dialog.PrimaryButtonText = T($"开始变基 ({entries.Count})", $"Start Rebase ({entries.Count})");
+            startBtn.IsEnabled = entries.Count > 0 && err == null;
+            startBtn.Content = T($"开始变基 ({entries.Count})", $"Start Rebase ({entries.Count})");
         }
 
         void RenderRows()
@@ -229,27 +266,46 @@ public sealed partial class MainWindow
         }
 
         RenderRows();
-        dialog.SecondaryButtonClick += (_, args) =>
+        GitXToolWindow? toolWin = null;
+        resetBtn.Click += (_, _) =>
         {
-            args.Cancel = true;
             entries = original.Select(e => new RebaseEntry(e.Commit)).ToList();
             RenderRows();
         };
-
-        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
-
-        var plan = new RebasePlan(rebaseSnapshot, entries, autoStashCheck.IsChecked == true);
-        await Execute(async () =>
+        cancelBtn.Click += (_, _) => toolWin?.Close();
+        startBtn.Click += async (_, _) =>
         {
-            var outcome = await currentRepo.RunInteractiveRebaseAsync(plan, lifetime.Token);
-            await Load(currentRepo);
-            Notice.Text = outcome switch
+            var plan = new RebasePlan(rebaseSnapshot, entries, autoStashCheck.IsChecked == true);
+            toolWin?.Close();
+            Activate();
+            await Execute(async () =>
             {
-                RebaseOutcome.Completed => T("交互式变基已完成", "Interactive rebase completed"),
-                RebaseOutcome.PausedForConflict => T("交互式变基产生冲突，请解决后点击顶部横幅「继续变基」", "Interactive rebase paused with conflicts."),
-                _ => T("已停在 Edit 提交处，修改后点击顶部横幅「继续变基」", "Paused for Edit. Finish editing and click Continue Rebase.")
-            };
-        });
+                var outcome = await currentRepo.RunInteractiveRebaseAsync(plan, lifetime.Token);
+                await Load(currentRepo);
+                Notice.Text = outcome switch
+                {
+                    RebaseOutcome.Completed => T("交互式变基已完成", "Interactive rebase completed"),
+                    RebaseOutcome.PausedForConflict => T("交互式变基产生冲突，请解决后点击顶部横幅「继续变基」", "Interactive rebase paused with conflicts."),
+                    _ => T("已停在 Edit 提交处，修改后点击顶部横幅「继续变基」", "Paused for Edit. Finish editing and click Continue Rebase.")
+                };
+            });
+        };
+
+        toolWin = CreateToolWindow(
+            T($"交互式变基 — {repoName}", $"Interactive Rebase — {repoName}"),
+            "\uE8AB",
+            Color.FromArgb(255, 0x8B, 0x5C, 0xF6),
+            root,
+            width: 920,
+            height: 640,
+            minWidth: 720,
+            minHeight: 460,
+            sessionKey: sessionKey,
+            closeOnEscape: false,
+            onClosed: () =>
+            {
+                listHost.Children.Clear();
+            });
     }
 
     private async Task RebaseOntoBranchAsync(string targetBranch)

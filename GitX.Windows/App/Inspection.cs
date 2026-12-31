@@ -110,13 +110,15 @@ public sealed partial class MainWindow
         ScheduleMemoryTrim();
     }
 
-    private async Task ConfirmRestoreFile(string revision, string filePath)
+    private async Task ConfirmRestoreFile(string revision, string filePath, Repository? targetRepo = null, XamlRoot? xamlRoot = null)
     {
+        var activeRepo = targetRepo ?? repo!;
         var shortRev = revision[..Math.Min(10, revision.Length)];
         if (!await Ask(T("恢复此版本到工作区？", "Restore this revision to working tree?"),
             Note($"{filePath}\n← {shortRev}\n" + T("将覆盖工作区中的当前文件。", "This overwrites the file in your working tree.")),
-            T("恢复", "Restore"))) return;
-        await RunGit(() => repo!.RestoreFile(filePath, revision, token: lifetime.Token));
+            T("恢复", "Restore"),
+            xamlRoot)) return;
+        await RunGit(() => activeRepo.RestoreFile(filePath, revision, token: lifetime.Token));
         Notice.Text = T($"已恢复 {filePath} 至 {shortRev}", $"Restored {filePath} from {shortRev}");
     }
 
@@ -167,30 +169,30 @@ public sealed partial class MainWindow
         return btn;
     }
 
-    private async Task OpenFileHistory(string filePath, string? revision = null)
+    private async Task OpenFileHistory(string filePath, string? revision = null, Repository? targetRepo = null)
     {
-        var currentRepo = repo!;
+        var currentRepo = targetRepo ?? repo!;
         var entries = await currentRepo.FileHistory(filePath, revision, follow: true, token: lifetime.Token);
         if (entries.Length == 0) { Notice.Text = T("没有找到文件历史", "No file history found"); return; }
 
         var dark = IsDark;
-        var dialog = CreateWideDialog(out double sheetW, out double sheetH);
-        var root = new Grid { Width = sheetW, Height = sheetH, RowSpacing = 10 };
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var headerGrid = new Grid { ColumnSpacing = 10 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.Children.Add(SheetHeader(
             T("文件历史 (--follow)", "File History (--follow)"),
             filePath + (revision != null ? $"  @  {revision[..Math.Min(10, revision.Length)]}" : ""),
             "\uE81C", Color.FromArgb(255, 0x3B, 0x82, 0xF6),
             GitXPalette.CreatePillBadge(T($"{entries.Length} 条提交", $"{entries.Length} commits"),
                 GitXPalette.AccentBrush(dark).Color, GitXPalette.AccentSoftBrush(dark).Color, 10.5)));
-        var closeBtn = CreateDialogCloseButton(dialog, dark);
-        Grid.SetColumn(closeBtn, 1);
-        headerGrid.Children.Add(closeBtn);
         root.Children.Add(headerGrid);
 
         var body = new Grid { ColumnSpacing = 12 };
@@ -262,13 +264,11 @@ public sealed partial class MainWindow
 
         Grid.SetRow(body, 1);
         root.Children.Add(body);
-        dialog.Content = root;
 
         FileHistoryEntry? selected = entries.FirstOrDefault();
         string viewMode = "diff"; // "diff" | "source"
         bool closed = false;
         CancellationTokenSource? previewCts = null;
-        Func<Task>? pendingAction = null;
 
         async Task LoadPreviewAsync()
         {
@@ -415,67 +415,74 @@ public sealed partial class MainWindow
         }
 
         filterBox.TextChanged += (_, _) => RenderList();
-        jumpBtn.Click += (_, _) =>
+        GitXToolWindow? toolWin = null;
+        jumpBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var targetHash = selected.Hash;
-            pendingAction = () => JumpToCommitAsync(targetHash);
-            dialog.Hide();
+            Activate();
+            await Execute(() => JumpToCommitAsync(targetHash));
         };
-        blameBtn.Click += (_, _) =>
+        blameBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var target = selected;
-            pendingAction = () => OpenBlame(target.Path, target.Hash);
-            dialog.Hide();
+            await Execute(() => OpenBlame(target.Path, target.Hash, currentRepo));
         };
-        restoreBtn.Click += (_, _) =>
+        restoreBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var target = selected;
-            pendingAction = () => ConfirmRestoreFile(target.Hash, target.Path);
-            dialog.Hide();
+            await Execute(() => ConfirmRestoreFile(target.Hash, target.Path, currentRepo, toolWin?.RootElement.XamlRoot));
         };
 
         RenderList();
+        toolWin = CreateToolWindow(
+            T($"文件历史 — {Path.GetFileName(filePath)}", $"File History — {Path.GetFileName(filePath)}"),
+            "\uE81C",
+            Color.FromArgb(255, 0x3B, 0x82, 0xF6),
+            root,
+            width: 1120,
+            height: 740,
+            minWidth: 740,
+            minHeight: 480,
+            sessionKey: null,
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                closed = true;
+                previewCts?.Cancel();
+                previewCts?.Dispose();
+                repeater.ItemsSource = null;
+                listHost.Children.Clear();
+            });
         _ = LoadPreviewAsync();
-        try { await dialog.ShowAsync(); }
-        finally
-        {
-            closed = true;
-            previewCts?.Cancel();
-            previewCts?.Dispose();
-            repeater.ItemsSource = null;
-            listHost.Children.Clear();
-            ScheduleMemoryTrim();
-        }
-        if (pendingAction != null) await pendingAction();
     }
 
-    private async Task OpenBlame(string filePath, string? revision = null)
+    private async Task OpenBlame(string filePath, string? revision = null, Repository? targetRepo = null)
     {
-        var currentRepo = repo!;
+        var currentRepo = targetRepo ?? repo!;
         var blame = await currentRepo.Blame(filePath, revision, lifetime.Token);
         if (blame.Length == 0) { Notice.Text = T("没有可追溯的 Blame 行", "No blame lines available"); return; }
 
         var dark = IsDark;
-        var dialog = CreateWideDialog(out double sheetW, out double sheetH);
-        var root = new Grid { Width = sheetW, Height = sheetH, RowSpacing = 10 };
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var headerGrid = new Grid { ColumnSpacing = 10 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.Children.Add(SheetHeader(
             T("逐行追溯 (Blame)", "Git Blame"),
             filePath + (revision != null ? $"  @  {revision[..Math.Min(10, revision.Length)]}" : ""),
             "\uE77B", Color.FromArgb(255, 0x8A, 0x63, 0xF2),
             GitXPalette.CreatePillBadge(T($"{blame.Length} 行", $"{blame.Length} lines"),
                 GitXPalette.AccentBrush(dark).Color, GitXPalette.AccentSoftBrush(dark).Color, 10.5)));
-        var closeBtn = CreateDialogCloseButton(dialog, dark);
-        Grid.SetColumn(closeBtn, 1);
-        headerGrid.Children.Add(closeBtn);
         root.Children.Add(headerGrid);
 
         var body = new Grid { ColumnSpacing = 12 };
@@ -534,13 +541,11 @@ public sealed partial class MainWindow
 
         Grid.SetRow(body, 1);
         root.Children.Add(body);
-        dialog.Content = root;
 
         bool closed = false;
         CancellationTokenSource? diffCts = null;
         DiffLine[]? loadedDiff = null;
         BlameLine? selectedLine = null;
-        Func<Task>? pendingAction = null;
 
         async Task LoadCommitDiffAsync(BlameLine? line)
         {
@@ -620,70 +625,77 @@ public sealed partial class MainWindow
             var line = list.SelectedItem is ListViewItem { Tag: BlameLine b } ? b : null;
             _ = LoadCommitDiffAsync(line);
         };
-        jumpBtn.Click += (_, _) =>
+        jumpBtn.Click += async (_, _) =>
         {
             if (selectedLine == null || selectedLine.Uncommitted) return;
             var targetHash = selectedLine.Hash;
-            pendingAction = () => JumpToCommitAsync(targetHash);
-            dialog.Hide();
+            Activate();
+            await Execute(() => JumpToCommitAsync(targetHash));
         };
-        prevBtn.Click += (_, _) =>
+        prevBtn.Click += async (_, _) =>
         {
             if (selectedLine?.PreviousHash == null) return;
             var pPath = selectedLine.PreviousPath ?? selectedLine.FilePath;
             var pHash = selectedLine.PreviousHash;
-            pendingAction = () => OpenBlame(pPath, pHash);
-            dialog.Hide();
+            await Execute(() => OpenBlame(pPath, pHash, currentRepo));
         };
         mainPreviewBtn.Click += (_, _) =>
         {
             if (selectedLine == null || loadedDiff == null) return;
             var titleText = $"{selectedLine.ShortHash}  {selectedLine.Summary}";
             var lines = loadedDiff;
-            pendingAction = () => { ShowDiffInPreview(titleText, lines); return Task.CompletedTask; };
-            dialog.Hide();
+            Activate();
+            ShowDiffInPreview(titleText, lines);
         };
 
         Fill();
-        try { await dialog.ShowAsync(); }
-        finally
-        {
-            closed = true;
-            diffCts?.Cancel();
-            diffCts?.Dispose();
-            list.Items.Clear();
-            repeater.ItemsSource = null;
-            loadedDiff = null;
-            ScheduleMemoryTrim();
-        }
-        if (pendingAction != null) await pendingAction();
+        CreateToolWindow(
+            $"Blame — {Path.GetFileName(filePath)}",
+            "\uE77B",
+            Color.FromArgb(255, 0x8A, 0x63, 0xF2),
+            root,
+            width: 1120,
+            height: 740,
+            minWidth: 740,
+            minHeight: 480,
+            sessionKey: null,
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                closed = true;
+                diffCts?.Cancel();
+                diffCts?.Dispose();
+                list.Items.Clear();
+                repeater.ItemsSource = null;
+                loadedDiff = null;
+            });
     }
 
-    private async Task OpenHistoricalTree(string revision)
+    private async Task OpenHistoricalTree(string revision, Repository? targetRepo = null)
     {
-        var currentRepo = repo!;
+        var currentRepo = targetRepo ?? repo!;
         var entries = await currentRepo.Tree(revision, lifetime.Token);
         if (entries.Length == 0) { Notice.Text = T("该提交没有文件树记录", "No files in commit tree"); return; }
 
         var shortRev = revision[..Math.Min(10, revision.Length)];
         var dark = IsDark;
-        var dialog = CreateWideDialog(out double sheetW, out double sheetH);
-        var root = new Grid { Width = sheetW, Height = sheetH, RowSpacing = 10 };
+        var root = new Grid
+        {
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
+        };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
 
         var headerGrid = new Grid { ColumnSpacing = 10 };
         headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        headerGrid.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         headerGrid.Children.Add(SheetHeader(
             T($"历史文件树 · {shortRev}", $"File Tree · {shortRev}"),
             T("浏览该提交快照中的完整文件并实时预览源码或差异", "Browse snapshot files and preview source or diff vs working tree"),
             "\uE8B7", Color.FromArgb(255, 0x10, 0xB9, 0x81),
             GitXPalette.CreatePillBadge(T($"{entries.Length} 个文件", $"{entries.Length} files"),
                 GitXPalette.ChangeColor('A', dark), GitXPalette.ChangeSoftBrush('A', dark).Color, 10.5)));
-        var closeBtn = CreateDialogCloseButton(dialog, dark);
-        Grid.SetColumn(closeBtn, 1);
-        headerGrid.Children.Add(closeBtn);
         root.Children.Add(headerGrid);
 
         var body = new Grid { ColumnSpacing = 12 };
@@ -754,13 +766,11 @@ public sealed partial class MainWindow
 
         Grid.SetRow(body, 1);
         root.Children.Add(body);
-        dialog.Content = root;
 
         string viewMode = "source"; // "source" | "diff"
         TreeEntry? selected = null;
         bool closed = false;
         CancellationTokenSource? previewCts = null;
-        Func<Task>? pendingAction = null;
 
         async Task LoadPreviewAsync()
         {
@@ -879,39 +889,45 @@ public sealed partial class MainWindow
             selected = list.SelectedItem is ListViewItem { Tag: TreeEntry t } ? t : null;
             _ = LoadPreviewAsync();
         };
-        histBtn.Click += (_, _) =>
+        GitXToolWindow? toolWin = null;
+        histBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var path = selected.Path;
-            pendingAction = () => OpenFileHistory(path, revision);
-            dialog.Hide();
+            await Execute(() => OpenFileHistory(path, revision, currentRepo));
         };
-        blameBtn.Click += (_, _) =>
+        blameBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var path = selected.Path;
-            pendingAction = () => OpenBlame(path, revision);
-            dialog.Hide();
+            await Execute(() => OpenBlame(path, revision, currentRepo));
         };
-        restoreBtn.Click += (_, _) =>
+        restoreBtn.Click += async (_, _) =>
         {
             if (selected == null) return;
             var path = selected.Path;
-            pendingAction = () => ConfirmRestoreFile(revision, path);
-            dialog.Hide();
+            await Execute(() => ConfirmRestoreFile(revision, path, currentRepo, toolWin?.RootElement.XamlRoot));
         };
 
         Fill();
-        try { await dialog.ShowAsync(); }
-        finally
-        {
-            closed = true;
-            previewCts?.Cancel();
-            previewCts?.Dispose();
-            list.Items.Clear();
-            repeater.ItemsSource = null;
-            ScheduleMemoryTrim();
-        }
-        if (pendingAction != null) await pendingAction();
+        toolWin = CreateToolWindow(
+            T($"历史文件树 · {shortRev}", $"File Tree · {shortRev}"),
+            "\uE8B7",
+            Color.FromArgb(255, 0x10, 0xB9, 0x81),
+            root,
+            width: 1120,
+            height: 740,
+            minWidth: 740,
+            minHeight: 480,
+            sessionKey: null,
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                closed = true;
+                previewCts?.Cancel();
+                previewCts?.Dispose();
+                list.Items.Clear();
+                repeater.ItemsSource = null;
+            });
     }
 }

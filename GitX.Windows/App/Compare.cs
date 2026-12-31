@@ -82,6 +82,8 @@ public sealed partial class MainWindow
     private async Task ShowCompareSheetAsync(CompareEndpoint? initialBase, CompareEndpoint? initialTarget, bool initialThreeDot)
     {
         if (repo == null) return;
+        var currentRepo = repo;
+        var repoName = State.Remember(currentRepo.Root).Name;
         var endpoints = (await LoadCompareEndpoints()).ToList();
         if (endpoints.Count < 2)
         {
@@ -105,28 +107,13 @@ public sealed partial class MainWindow
             targetIdx = baseIdx == 0 ? 1 : 0;
 
         var dark = IsDark;
-        double dialogW = Math.Clamp(Shell.ActualWidth - 72, 760, 1120);
-        double sheetW = Math.Clamp(Shell.ActualWidth - 120, 710, 1070);
-        double sheetH = Math.Clamp(Shell.ActualHeight - 170, 440, 660);
 
-        var dialog = new ContentDialog
+        var root = new Grid
         {
-            XamlRoot = Shell.XamlRoot,
-            RequestedTheme = Shell.RequestedTheme
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            VerticalAlignment = VerticalAlignment.Stretch,
+            RowSpacing = 10
         };
-        dialog.Resources["ContentDialogMaxWidth"] = dialogW;
-        dialog.Resources["ContentDialogMinWidth"] = dialogW;
-        dialog.Resources["ContentDialogPadding"] = new Thickness(16, 14, 16, 14);
-        dialog.KeyDown += (_, e) =>
-        {
-            if (e.Key == VirtualKey.Escape)
-            {
-                e.Handled = true;
-                dialog.Hide();
-            }
-        };
-
-        var root = new Grid { Width = sheetW, Height = sheetH, RowSpacing = 10 };
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
         root.RowDefinitions.Add(new RowDefinition { Height = new GridLength(1, GridUnitType.Star) });
@@ -141,13 +128,11 @@ public sealed partial class MainWindow
         CompareCommit? selectedCommit = null;
         CancellationTokenSource? compareCts = null;
         CancellationTokenSource? diffCts = null;
-        Func<Task>? pendingInspect = null;
 
         // 1. Header bar
         var header = new Grid { ColumnSpacing = 10 };
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
-        header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
 
         var headerIcon = new Border
@@ -181,17 +166,6 @@ public sealed partial class MainWindow
         var statsPills = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6, VerticalAlignment = VerticalAlignment.Center };
         Grid.SetColumn(statsPills, 2);
         header.Children.Add(statsPills);
-
-        var closeBtn = new Button
-        {
-            Content = new FontIcon { Glyph = "\uE711", FontSize = 12 },
-            Width = 30, Height = 30, Padding = new Thickness(0),
-            CornerRadius = new CornerRadius(15), BorderThickness = new Thickness(0),
-            Background = GitXPalette.PillBrush(dark), VerticalAlignment = VerticalAlignment.Center
-        };
-        closeBtn.Click += (_, _) => dialog.Hide();
-        Grid.SetColumn(closeBtn, 3);
-        header.Children.Add(closeBtn);
         root.Children.Add(header);
 
         // 2. Control bar
@@ -391,7 +365,6 @@ public sealed partial class MainWindow
 
         Grid.SetRow(body, 2);
         root.Children.Add(body);
-        dialog.Content = root;
 
         CompareEndpoint CurrentBase() => endpoints[Math.Clamp(baseCombo.SelectedIndex, 0, endpoints.Count - 1)];
         CompareEndpoint CurrentTarget() => endpoints[Math.Clamp(targetCombo.SelectedIndex, 0, endpoints.Count - 1)];
@@ -465,7 +438,7 @@ public sealed partial class MainWindow
                 try
                 {
                     var commitObj = new Commit(c.Hash, c.ShortHash, c.Subject, c.Author, c.Timestamp, 0, 0, [], [], []);
-                    var lines = await repo.Preview(commitObj, token);
+                    var lines = await currentRepo.Preview(commitObj, token);
                     if (closed || token.IsCancellationRequested) return;
                     RenderDiffLines(lines, T("该提交没有文本差异", "No textual diff"));
                 }
@@ -521,7 +494,7 @@ public sealed partial class MainWindow
                     ImageRevisionRef? newRef = f.Status.StartsWith('D') ? null
                         : targetEnd.IsWorkingTree ? new ImageRevisionRef.WorkingTree() : new ImageRevisionRef.Revision(targetEnd.Ref);
                     var imgSource = new ImageDiffSource(f.OldPath, f.Path, oldRef, newRef);
-                    var imgPanel = await BuildImageDiffPanelAsync(repo, imgSource, token);
+                    var imgPanel = await BuildImageDiffPanelAsync(currentRepo, imgSource, token);
                     if (closed || token.IsCancellationRequested) return;
                     diffHint.Visibility = Visibility.Collapsed;
                     diffScroll.Visibility = Visibility.Collapsed;
@@ -530,7 +503,7 @@ public sealed partial class MainWindow
                 }
                 else
                 {
-                    var diff = await repo.CompareFileDiff(baseEnd, targetEnd, threeDot, f.Path, f.OldPath, token);
+                    var diff = await currentRepo.CompareFileDiff(baseEnd, targetEnd, threeDot, f.Path, f.OldPath, token);
                     if (closed || token.IsCancellationRequested) return;
                     RenderDiffLines(diff, f.IsBinary ? T("二进制文件无法预览文本差异", "Binary file") : T("没有文本差异", "No textual diff"));
                 }
@@ -718,7 +691,7 @@ public sealed partial class MainWindow
 
             try
             {
-                var summary = await repo.Compare(bEnd, tEnd, threeDot, token);
+                var summary = await currentRepo.Compare(bEnd, tEnd, threeDot, token);
                 if (closed || token.IsCancellationRequested) return;
                 currentSummary = summary;
                 filesTabBtn.Content = T($"差异文件 ({summary.Files.Length})", $"Files ({summary.Files.Length})");
@@ -769,56 +742,59 @@ public sealed partial class MainWindow
         filesTabBtn.Click += async (_, _) => { if (!commitMode) return; commitMode = false; RenderLeftList(); await LoadSelectedDiffAsync(); };
         commitsTabBtn.Click += async (_, _) => { if (commitMode) return; commitMode = true; RenderLeftList(); await LoadSelectedDiffAsync(); };
         filterBox.TextChanged += (_, _) => RenderLeftList();
-        historyBtn.Click += (_, _) =>
+        historyBtn.Click += async (_, _) =>
         {
             if (selectedFile == null) return;
             var path = selectedFile.Path;
             var rev = CurrentTarget().IsWorkingTree ? null : CurrentTarget().Ref;
-            pendingInspect = () => OpenFileHistory(path, rev);
-            dialog.Hide();
+            await Execute(() => OpenFileHistory(path, rev, currentRepo));
         };
-        blameBtn.Click += (_, _) =>
+        blameBtn.Click += async (_, _) =>
         {
             if (selectedFile == null) return;
             var path = selectedFile.Path;
             var rev = CurrentTarget().IsWorkingTree ? null : CurrentTarget().Ref;
-            pendingInspect = () => OpenBlame(path, rev);
-            dialog.Hide();
+            await Execute(() => OpenBlame(path, rev, currentRepo));
         };
-        jumpCommitBtn.Click += (_, _) =>
+        jumpCommitBtn.Click += async (_, _) =>
         {
             if (selectedCommit == null) return;
             var targetHash = selectedCommit.Hash;
-            pendingInspect = () => JumpToCommitAsync(targetHash);
-            dialog.Hide();
+            Activate();
+            await Execute(() => JumpToCommitAsync(targetHash));
         };
 
         filesTabBtn.Content = T("差异文件 (0)", "Files (0)");
         commitsTabBtn.Content = T("差异提交 (0)", "Commits (0)");
+
+        CreateToolWindow(
+            T($"版本对比 — {repoName}", $"Compare Revisions — {repoName}"),
+            "\uE8AB",
+            Color.FromArgb(255, 0x10, 0xB9, 0x81),
+            root,
+            width: 1160,
+            height: 760,
+            minWidth: 760,
+            minHeight: 480,
+            sessionKey: null,
+            closeOnEscape: true,
+            onClosed: () =>
+            {
+                closed = true;
+                compareCts?.Cancel();
+                compareCts?.Dispose();
+                diffCts?.Cancel();
+                diffCts?.Dispose();
+                diffRepeater.ItemsSource = null;
+                leftListHost.Children.Clear();
+                statsPills.Children.Clear();
+                diffStatPills.Children.Clear();
+                currentSummary = null;
+                selectedFile = null;
+                selectedCommit = null;
+            });
+
         _ = ReloadCompareAsync();
-
-        try
-        {
-            await dialog.ShowAsync();
-        }
-        finally
-        {
-            closed = true;
-            compareCts?.Cancel();
-            compareCts?.Dispose();
-            diffCts?.Cancel();
-            diffCts?.Dispose();
-            diffRepeater.ItemsSource = null;
-            leftListHost.Children.Clear();
-            statsPills.Children.Clear();
-            diffStatPills.Children.Clear();
-            currentSummary = null;
-            selectedFile = null;
-            selectedCommit = null;
-            ScheduleMemoryTrim();
-        }
-
-        if (pendingInspect != null)
-            await pendingInspect();
+        await Task.CompletedTask;
     }
 }
