@@ -110,7 +110,7 @@ public sealed partial class MainWindow
         moveSub.Items.Add(newGroupItem);
         menu.Items.Add(moveSub);
 
-        Entry(menu, T("修改名称和分组…", "Rename and group…"), () => EditProjectDialog(p));
+        Entry(menu, T("仓库设置（名称、分组与 AI 隐私）…", "Repository settings…"), () => EditProjectDialog(p));
         Entry(menu, T("在资源管理器中打开", "Show in Explorer"), () =>
         {
             OpenInExplorer(p.Root, selectFile: false);

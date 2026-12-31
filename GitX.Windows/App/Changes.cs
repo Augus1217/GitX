@@ -36,6 +36,7 @@ public sealed partial class MainWindow
         Entry(menu, T("折叠全部分组", "Collapse all groups"), () => SetAllChangelistsCollapsed(true));
         menu.Items.Add(new MenuFlyoutSeparator());
         Entry(menu, T("AI 生成提交说明", "AI commit message"), GenerateMessage);
+        Entry(menu, T("预览 AI 发送范围与隐私规则…", "Preview AI scope & privacy…"), () => GenerateMessage(forcePreview: true));
         Entry(menu, T("移动到分组…", "Move to list…"), Assign);
         Entry(menu, T("切换不提交保护", "Toggle commit protection"), () =>
         {
