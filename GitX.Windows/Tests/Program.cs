@@ -1317,7 +1317,7 @@ try
     }
 
     await MergeAndFilterTests.Run(root, bridge, Git, Check);
-    await AIPrivacyAndServiceTests.Run(root, Git, Check);
+    await AIPrivacyAndServiceTests.Run(root, Check);
     RepoAccentTests.Run(root, Check);
     GlobalNavVisibilityTests.Run(root, Check);
     WindowsParityTests.Run(root, Check);

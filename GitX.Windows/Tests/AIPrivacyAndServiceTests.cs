@@ -1,12 +1,9 @@
 using GitX.Client;
 
-namespace GitX.Tests;
-
 internal static class AIPrivacyAndServiceTests
 {
     public static async Task Run(
         string root,
-        Func<string[], Task<string>> git,
         Action<bool, string> check)
     {
         var token = CancellationToken.None;
@@ -98,11 +95,13 @@ internal static class AIPrivacyAndServiceTests
             "AI privacy preset appends without duplicates");
 
         // 4. G02 acceptance: 18 candidates, 5 excluded, 13 included + real Git source filtering
-        var repoDir = Path.Combine(root, "ai-privacy-repo-" + Guid.NewGuid().ToString("N")[..8]);
+        var repoDir = Path.Combine(root, ".git", "ai-privacy-repo-" + Guid.NewGuid().ToString("N")[..8]);
         Directory.CreateDirectory(repoDir);
         await RunLocalGit(repoDir, ["init", "-b", "main"]);
         await RunLocalGit(repoDir, ["config", "user.name", "GitX Test"]);
         await RunLocalGit(repoDir, ["config", "user.email", "test@example.com"]);
+        await RunLocalGit(repoDir, ["config", "commit.gpgsign", "false"]);
+        await RunLocalGit(repoDir, ["config", "core.autocrlf", "false"]);
         await File.WriteAllTextAsync(Path.Combine(repoDir, ".aiignore"), ".env\n*.pem\n", token);
         await File.WriteAllTextAsync(Path.Combine(repoDir, ".cursorignore"), "build/\n", token);
         Directory.CreateDirectory(Path.Combine(repoDir, "tests"));
@@ -122,10 +121,10 @@ internal static class AIPrivacyAndServiceTests
             var content = rel == ".env" ? "API_SECRET=TOP_SECRET_DO_NOT_SEND\n" : $"// {rel}\n";
             await File.WriteAllTextAsync(full, content, token);
         }
-        await RunLocalGit(repoDir, ["add", "."]);
+        await RunLocalGit(repoDir, ["add", "--", .. eighteen]);
         var opened = await Repository.Open(repoDir, token);
 
-        var stateFile = Path.Combine(repoDir, "state.json");
+        var stateFile = Path.Combine(root, ".git", "ai-privacy-state-" + Guid.NewGuid().ToString("N")[..8] + ".json");
         var state = new WorkspaceState
         {
             AIExcludePatterns = "*.key",
@@ -202,8 +201,6 @@ internal static class AIPrivacyAndServiceTests
         var missing = reloaded.ResolveAssistant(reloadedProject);
         check(missing.IsMissingProfile && missing.Assistant == null && missing.MissingProfileName == "Local Ollama",
             "Deleted bound profile blocks fallback to global assistant");
-
-        _ = git;
     }
 
     private static async Task RunLocalGit(string dir, string[] args)
