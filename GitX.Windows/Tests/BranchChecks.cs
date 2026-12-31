@@ -400,5 +400,51 @@ internal static class BranchChecks
         var misRemoteHead = (await ReadGit(mismatchRepo.Root, "--git-dir=server.git", "rev-parse", "refs/heads/main")).Trim();
         check(misRemoteHead == (await mismatchRepo.Status(default)).Head,
             "mismatched upstream rejected push retries onto original target branch");
+
+        await TestForceDeleteUnmergedBranch(root, git, check);
+    }
+
+    private static async Task TestForceDeleteUnmergedBranch(string root, Func<string[], Task> git, Action<bool, string> check)
+    {
+        var dir = Directory.CreateDirectory(Path.Combine(root, ".git", "force-delete-branch")).FullName;
+        Task RunGit(params string[] args) => git(["-C", dir, .. args]);
+        await RunGit("init", "-q", "-b", "main");
+        await RunGit("config", "user.name", "GitX Tester");
+        await RunGit("config", "user.email", "gitx@example.invalid");
+        await RunGit("config", "commit.gpgsign", "false");
+        await RunGit("commit", "--allow-empty", "-qm", "base");
+        await RunGit("branch", "merged");
+        await RunGit("checkout", "-q", "-b", "feat/demo");
+        await RunGit("commit", "--allow-empty", "-qm", "unique");
+        await RunGit("checkout", "-q", "main");
+
+        var repo = await Repository.Open(dir, default);
+        await repo.DeleteBranchAsync("merged", force: false);
+        var afterMergedDelete = await repo.Names("local", default);
+        check(!afterMergedDelete.Contains("merged"), "merged branch deletes cleanly without force");
+
+        UnmergedBranchDeleteException? caught = null;
+        try { await repo.DeleteBranchAsync("feat/demo", force: false); }
+        catch (UnmergedBranchDeleteException ex) { caught = ex; }
+        var stillThere = await repo.Names("local", default);
+        check(caught != null && caught.BranchName == "feat/demo" && stillThere.Contains("feat/demo"),
+            "unmerged branch delete throws UnmergedBranchDeleteException and leaves branch intact");
+
+        await repo.DeleteBranchAsync("feat/demo", force: true);
+        var afterForceDelete = await repo.Names("local", default);
+        check(!afterForceDelete.Contains("feat/demo"), "force delete removes unmerged local branch");
+
+        check(await Rejects<IOException>(() => repo.DeleteBranchAsync("missing", force: false)),
+            "deleting missing branch throws IOException instead of UnmergedBranchDeleteException");
+        check(await Rejects<IOException>(() => repo.DeleteBranchAsync("main", force: false)),
+            "deleting checked-out branch throws IOException instead of UnmergedBranchDeleteException");
+
+        check(Repository.IsUnmergedBranchDeleteError("error: the branch 'feat/demo' is not fully merged.\n", "feat/demo"),
+            "IsUnmergedBranchDeleteError matches standard C-locale message");
+        check(!Repository.IsUnmergedBranchDeleteError("error: the branch 'other' is not fully merged.\n", "feat/demo")
+              && !Repository.IsUnmergedBranchDeleteError("error: branch 'feat/demo' not found.\n", "feat/demo")
+              && !Repository.IsUnmergedBranchDeleteError(null, "feat/demo")
+              && !Repository.IsUnmergedBranchDeleteError("", "feat/demo"),
+            "IsUnmergedBranchDeleteError rejects mismatched or empty errors");
     }
 }
